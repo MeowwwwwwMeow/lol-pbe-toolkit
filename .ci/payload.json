@@ -1,0 +1,18 @@
+{
+  "version": "3.1.0",
+  "files": [
+    { "path": "build.ps1", "url": "https://aka.doubaocdn.com/s/vlqzXXLqZ1", "sha256": "8eb0f35457b313423d4d81ce88dff6699da51b09be9a7a339bccf189415d57d0" },
+    { "path": "README.md", "url": "https://aka.doubaocdn.com/s/DlSEzjSOLu", "sha256": "b70113f73a0b093bafb7fd0628d8671a426a3b6c4537e04e84d075051fc60a71" },
+    { "path": "VERSION", "url": "https://aka.doubaocdn.com/s/XobhbkQZrU", "sha256": "84e4509524fd99960badbac55254afcea330d7a10eabd6a5f1dcb45fc38c3f40" },
+    { "path": "src/AssemblyInfo.cs", "url": "https://aka.doubaocdn.com/s/h3BbdUhg1f", "sha256": "26ab949d25a731ad5c50d4f8e32d4dcb35b55787344e17235de840d70fd824e6" },
+    { "path": "src/Combined/PbeToolkit.cs", "url": "https://aka.doubaocdn.com/s/pi7v2ECJDS", "sha256": "914a78a2a02b540ac31587aead9eef19e237c6c31c4b6a3f1bf47703c94d6204" },
+    { "path": "src/Combined/Downloader.cs", "url": "https://aka.doubaocdn.com/s/mzj2apGBfI", "sha256": "c244773b308a612f697ce0f171f1aa99d0f50204c676ba481578bed503e1be8f" },
+    { "path": "src/Combined/LogHub.cs", "url": "https://aka.doubaocdn.com/s/KQVwRaJxH3", "sha256": "cc49972d933d5b7c23116e3a5c9e2d909cc87bc28a0337cec7ad01093dcb1654" },
+    { "path": "src/Combined/app.manifest", "url": "https://aka.doubaocdn.com/s/iz1ieX9Sda", "sha256": "2c761dc5618bac35a17992cfaa0340264c14b565b0598632aacf559a71433556" },
+    { "path": "src/LocaleSwitcher/PbeLocaleTool.cs", "url": "https://aka.doubaocdn.com/s/w0MuVZ9JWg", "sha256": "017dc2f788bfbbb92b6bec3ab200f2324923207e7a4264086fab6c7437289db3" },
+    { "path": "src/LocaleSwitcher/PathDetector.cs", "url": "https://aka.doubaocdn.com/s/u1JBXjr6MO", "sha256": "b1f8e8708c1be40032acd4806d3e0a5d4a17696a156d06ac619b0ff00b68bacf" },
+    { "path": "src/LocaleSwitcher/app.manifest", "url": "https://aka.doubaocdn.com/s/rncxQDxUbA", "sha256": "46df6ce9ab8681b47eeea61f8eac7c9f14b9c635d7b1f2d9f1e19a19de5f0950" },
+    { "path": "src/UpdateFixer/PbeFixer.cs", "url": "https://aka.doubaocdn.com/s/7DYduSrVrZ", "sha256": "caa9ff34c7edbd603c8a83998a8d650006204a36840fe057212c9b4edf9a8e24" },
+    { "path": "src/UpdateFixer/app.manifest", "url": "https://aka.doubaocdn.com/s/nxihYI6ik9", "sha256": "a719ed1bf09b2adb8cc3bde84eb75d6c8ab129ee28daac1d3f6009e767b6861e" }
+  ]
+}
