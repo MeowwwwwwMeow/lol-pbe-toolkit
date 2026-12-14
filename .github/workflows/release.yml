@@ -43,9 +43,27 @@ jobs:
           foreach ($f in $files) {
             if (-not (Test-Path -LiteralPath $f)) { Write-Host ('missing ' + $f); exit 1 }
           }
+
+          $notes = Get-Content -LiteralPath '.github/release-notes.md' -Raw
+          $lines = New-Object System.Collections.ArrayList
+          [void]$lines.Add('')
+          [void]$lines.Add('## 🔐 SHA256（构建当场算出）')
+          [void]$lines.Add('')
+          [void]$lines.Add('| 文件 | 大小 | SHA256 |')
+          [void]$lines.Add('|---|---|---|')
+          foreach ($f in $files) {
+            $p = (Resolve-Path -LiteralPath $f).Path
+            $h = (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLower()
+            $sz = (Get-Item -LiteralPath $p).Length
+            [void]$lines.Add('| ' + (Split-Path -Leaf $p) + ' | ' + $sz + ' 字节 | ' + $h + ' |')
+          }
+          [void]$lines.Add('')
+          $body = $notes + '\n' + ($lines -join "`n")
+          Set-Content -LiteralPath 'release-body.md' -Value $body -Encoding utf8
           Write-Host ('publishing ' + $tag + ' with ' + $files.Count + ' file(s)')
+
           gh release delete $tag --yes --cleanup-tag 2>$null
           Start-Sleep -Seconds 3
-          gh release create $tag $files --title $tag --notes-file .github/release-notes.md
+          gh release create $tag $files --title $tag --notes-file release-body.md
           if ($LASTEXITCODE -ne 0) { Write-Host 'release create failed'; exit 1 }
           gh release view $tag
