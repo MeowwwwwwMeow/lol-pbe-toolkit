@@ -1,0 +1,34 @@
+=== diagnose ===
+repo: MeowwwwwwMeow/lol-pbe-toolkit
+pwsh: 7.6.10
+gh version: gh version 2.106.1 (2026-12-04)
+=== build ===
+==> Generating icon (square badge with PBE)
+    done: D:\a\lol-pbe-toolkit\lol-pbe-toolkit\dist\pbe.ico (7.8 KB)
+    version resource: 3.1.0 (3.1.0.0)
+==> Building PBE Locale Switcher
+    done: D:\a\lol-pbe-toolkit\lol-pbe-toolkit\dist\PBE语言切换器.exe (57 KB)
+==> Building PBE Update Fixer
+    done: D:\a\lol-pbe-toolkit\lol-pbe-toolkit\dist\PBE卡更新修复.exe (59 KB)
+==> Building PBE Toolkit (combined)
+src\LocaleSwitcher\PbeLocaleTool.cs(802,13): warning CS0162: Unreachable code detected
+src\UpdateFixer\PbeFixer.cs(1620,13): warning CS0162: Unreachable code detected
+    done: D:\a\lol-pbe-toolkit\lol-pbe-toolkit\dist\PBE工具箱.exe (99.5 KB)
+==> Building PBE Toolkit Pro (combined + downloader)
+src\LocaleSwitcher\PbeLocaleTool.cs(802,13): warning CS0162: Unreachable code detected
+src\UpdateFixer\PbeFixer.cs(1620,13): warning CS0162: Unreachable code detected
+    done: D:\a\lol-pbe-toolkit\lol-pbe-toolkit\dist\PBE工具箱Pro.exe (112.5 KB)
+ASCII-named copies written for release assets.
+
+All done. Output directory: D:\a\lol-pbe-toolkit\lol-pbe-toolkit\dist
+build exit: 0
+  _ver.cs 161 bytes
+  PBE-Locale-Switcher-v1.exe 58368 bytes
+  PBE-Toolkit-v2.exe 101888 bytes
+  PBE-Toolkit-v3.exe 115200 bytes
+  PBE-Update-Fixer-v1.exe 60416 bytes
+  pbe.ico 8004 bytes
+  PBE卡更新修复.exe 60416 bytes
+  PBE工具箱.exe 101888 bytes
+  PBE工具箱Pro.exe 115200 bytes
+  PBE语言切换器.exe 58368 bytes
