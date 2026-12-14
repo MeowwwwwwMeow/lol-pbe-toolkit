@@ -10,6 +10,8 @@ Windows 单文件小工具集，解决英雄联盟 PBE（公开测试服）客�
 | v2 | `PBE-Toolkit-v2.exe` | 单文件 · 两页签 | v1 两个功能合进一个程序 |
 | v3 | `PBE-Toolkit-v3.exe` | 单文件 · 三页签 | v2 + 下载/更新引导页 |
 
+每个 Release 只放本代程序：不打前代、不打 zip，直接就是可以双击运行的 exe。
+
 ## 共同特性
 
 - **单文件**，不安装、不写启动项、不常驻后台，关掉窗口就退出
@@ -67,17 +69,17 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 - 只用 .NET Framework 自带的 `csc.exe`，不需要 Visual Studio，也不需要 .NET SDK
 - 图标在构建时用 GDI+ 画出「PBE」正方形徽标并打包成 7 个尺寸的 ico，仓库不存二进制图标，图标可由源码复现
 - `build.ps1` 刻意保持纯 ASCII：Windows PowerShell 5.1 会用系统 ANSI 代码页解码无 BOM 的脚本，中文文件名改由码位拼装
-- 产物在 `dist\`，每个程序输出中文名与 ASCII 名各两份
+- 产物在 `dist\`，每个程序输出中文名与 ASCII 名各两份；发布时只上传 ASCII 名，且按版本只取本代一个（v1 为两个）
 
 ## 目录结构
 
 ```
-src/LocaleSwitcher/    语言切换（v1 独立版）
-src/UpdateFixer/       卡更新修复（v1 独立版）
-src/Combined/          合并外壳 PbeToolkit.cs + 下载器 Downloader.cs（v2/v3）
-build.ps1              构建全部四个目标
-.github/workflows/     推送 VERSION 后自动构建并按主版本发布 Release
-VERSION                当前版本号
+src/LocaleSwitcher/   语言切换（v1 独立版）
+src/UpdateFixer/      卡更新修复（v1 独立版）
+src/Combined/         合并外壳 PbeToolkit.cs + 下载器 Downloader.cs（v2/v3）
+build.ps1             构建全部四个目标
+.github/workflows/    推送 VERSION 后自动构建，并按主版本只发布本代程序
+VERSION               当前版本号
 ```
 
 ## 说明
