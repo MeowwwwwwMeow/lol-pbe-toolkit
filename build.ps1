@@ -4,7 +4,12 @@
 
 .DESCRIPTION
     Uses the csc.exe bundled with .NET Framework, so no Visual Studio or .NET SDK is required.
-    Output goes to dist\. icon.ico is optional; a default icon is used when it is absent.
+
+    The application icon is generated at build time by drawing a square badge with "PBE"
+    painted on it, then wrapping the bitmaps into a multi-size .ico. The repository therefore
+    carries no binary icon file and the icon stays reproducible from source.
+
+    Output goes to dist\.
 
 .NOTES
     This script is intentionally pure ASCII. Windows PowerShell 5.1 reads a BOM-less
@@ -38,6 +43,123 @@ if (-not (Test-Path -LiteralPath $OutDir)) {
     New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 }
 
+# ------------------------------------------------------------------
+#  Icon generation: draw "PBE" on a square badge, emit a multi-size ICO
+# ------------------------------------------------------------------
+function New-PbeIcon {
+    param([string]$Path)
+
+    Add-Type -AssemblyName System.Drawing -ErrorAction Stop
+
+    $sizes = @(16, 24, 32, 48, 64, 128, 256)
+    $pngs = New-Object 'System.Collections.Generic.List[object]'
+
+    foreach ($size in $sizes) {
+        $bmp = [System.Drawing.Bitmap]::new($size, $size, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+        $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+        $g.Clear([System.Drawing.Color]::Transparent)
+
+        # Square badge with rounded corners
+        $pad = [int][Math]::Round($size * 0.04)
+        $side = $size - 2 * $pad
+        $rad = [int][Math]::Max(2, [Math]::Round($side * 0.22))
+        $d = [Math]::Min($rad * 2, $side)
+        $rect = [System.Drawing.Rectangle]::new($pad, $pad, $side, $side)
+
+        $gp = [System.Drawing.Drawing2D.GraphicsPath]::new()
+        $gp.AddArc($rect.X, $rect.Y, $d, $d, 180, 90)
+        $gp.AddArc(($rect.Right - $d), $rect.Y, $d, $d, 270, 90)
+        $gp.AddArc(($rect.Right - $d), ($rect.Bottom - $d), $d, $d, 0, 90)
+        $gp.AddArc($rect.X, ($rect.Bottom - $d), $d, $d, 90, 90)
+        $gp.CloseFigure()
+
+        $bg = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(255, 0x3B, 0x82, 0xF6))
+        $g.FillPath($bg, $gp)
+        $bg.Dispose()
+        $gp.Dispose()
+
+        # "PBE" centred on one line, scaled down until it fits the badge width
+        $fmt = [System.Drawing.StringFormat]::new()
+        $fmt.Alignment = [System.Drawing.StringAlignment]::Center
+        $fmt.LineAlignment = [System.Drawing.StringAlignment]::Center
+        $fmt.FormatFlags = [System.Drawing.StringFormatFlags]::NoWrap
+
+        $limit = [single]($side * 0.82)
+        $fontSize = [single]($side * 0.40)
+        $font = [System.Drawing.Font]::new('Arial', $fontSize, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
+
+        $measured = $g.MeasureString('PBE', $font)
+        if ($measured.Width -gt $limit -and $measured.Width -gt 0) {
+            $fontSize = [single][Math]::Max(4.0, $fontSize * ($limit / $measured.Width))
+            $font.Dispose()
+            $font = [System.Drawing.Font]::new('Arial', $fontSize, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
+        }
+
+        $fg = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::White)
+        $box = [System.Drawing.RectangleF]::new([single]$pad, [single]$pad, [single]$side, [single]$side)
+        $g.DrawString('PBE', $font, $fg, $box, $fmt)
+
+        $fmt.Dispose()
+        $fg.Dispose()
+        $font.Dispose()
+        $g.Dispose()
+
+        $ms = [System.IO.MemoryStream]::new()
+        $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+        $pngs.Add($ms.ToArray())
+        $ms.Dispose()
+        $bmp.Dispose()
+    }
+
+    # Assemble an ICO container: 6-byte header + 16-byte entry per image + PNG payloads
+    $fs = [System.IO.File]::Create($Path)
+    try {
+        $bw = [System.IO.BinaryWriter]::new($fs)
+        try {
+            $bw.Write([uint16]0)
+            $bw.Write([uint16]1)
+            $bw.Write([uint16]$sizes.Count)
+
+            $offset = 6 + 16 * $sizes.Count
+            for ($i = 0; $i -lt $sizes.Count; $i++) {
+                $dim = [int]$sizes[$i]
+                $b = [byte]0
+                if ($dim -lt 256) { $b = [byte]$dim }
+                $len = [uint32]$pngs[$i].Length
+
+                $bw.Write($b)
+                $bw.Write($b)
+                $bw.Write([byte]0)
+                $bw.Write([byte]0)
+                $bw.Write([uint16]1)
+                $bw.Write([uint16]32)
+                $bw.Write($len)
+                $bw.Write([uint32]$offset)
+                $offset += [int]$len
+            }
+
+            foreach ($data in $pngs) {
+                $bw.Write([byte[]]$data)
+            }
+        } finally {
+            $bw.Dispose()
+        }
+    } finally {
+        $fs.Dispose()
+    }
+}
+
+$iconPath = Join-Path $OutDir 'pbe.ico'
+Write-Host "==> Generating icon (square badge with PBE)" -ForegroundColor Cyan
+New-PbeIcon -Path $iconPath
+$iconKb = [math]::Round((Get-Item -LiteralPath $iconPath).Length / 1KB, 1)
+Write-Host "    done: $iconPath ($iconKb KB)" -ForegroundColor Green
+
+# ------------------------------------------------------------------
+#  Compiler invocation
+# ------------------------------------------------------------------
 $refs = @(
     '/r:System.dll',
     '/r:System.Core.dll',
@@ -65,11 +187,8 @@ function Build-Tool {
     $cscArgs = @()
     $cscArgs += $common
 
-    $icon = Join-Path $SrcDir 'icon.ico'
-    if (Test-Path -LiteralPath $icon) {
-        $cscArgs += "/win32icon:$icon"
-    } else {
-        Write-Host "    icon.ico not found, using the default icon" -ForegroundColor DarkYellow
+    if (Test-Path -LiteralPath $iconPath) {
+        $cscArgs += "/win32icon:$iconPath"
     }
 
     $manifest = Join-Path $SrcDir 'app.manifest'
