@@ -43,8 +43,10 @@ namespace PbeUi
             catch { }
 
             // 手动覆盖：设环境变量 PBE_UI_SCALE=1.25 就能固定启用某个缩放比，
-// 一是给「系统 DPI 没被正确识别」的机器兜底，二是方便用同一台机器验证别的比例。
-            string forced = Environment.GetEnvironmentVariable("PBE_UI_SCALE");
+            // 一是给「系统 DPI 没被正确识别」的机器兜底，二是方便用同一台机器验证别的比例。
+            // 本程序带 requireAdministrator，提权启动的新会话拿不到父进程的临时环境变量，
+            // 所以进程级读不到时再查「用户级 / 机器级」持久变量（setx PBE_UI_SCALE 1.25 可生效）。
+            string forced = ReadScaleOverride();
             if (!string.IsNullOrEmpty(forced))
             {
                 float fv;
@@ -57,6 +59,26 @@ namespace PbeUi
             if (k > 2.00f) k = 2.00f;
             if (Math.Abs(k - 1f) < 0.03f) k = 1f;   // 100%（含 96~99dpi 抖动）按原样
             Factor = k;
+        }
+
+        // 进程级 → 用户级 → 机器级，依次找 PBE_UI_SCALE
+        static string ReadScaleOverride()
+        {
+            string v = Environment.GetEnvironmentVariable("PBE_UI_SCALE");
+            if (!string.IsNullOrEmpty(v)) return v;
+            try
+            {
+                v = Environment.GetEnvironmentVariable("PBE_UI_SCALE", EnvironmentVariableTarget.User);
+                if (!string.IsNullOrEmpty(v)) return v;
+            }
+            catch { }
+            try
+            {
+                v = Environment.GetEnvironmentVariable("PBE_UI_SCALE", EnvironmentVariableTarget.Machine);
+                if (!string.IsNullOrEmpty(v)) return v;
+            }
+            catch { }
+            return null;
         }
 
         // 在窗体布局完成后调用一次。designW/H 是这份界面在 96dpi 下的客户区尺寸。
