@@ -59,21 +59,28 @@ jobs:
           [void][int]::TryParse(($v -split '\.')[0], [ref]$major)
           "tag: $tag (major $major)" | Add-Content -LiteralPath $log
 
+          # Each release carries only its own generation: no previous versions, no zip.
+          $targets = New-Object System.Collections.ArrayList
+          $desc = ''
+          if ($major -le 1) {
+            [void]$targets.Add('dist\PBE-Locale-Switcher-v1.exe')
+            [void]$targets.Add('dist\PBE-Update-Fixer-v1.exe')
+            $desc = "**v1**：两个独立单文件，各只干一件事。`n`n- ``PBE-Locale-Switcher-v1.exe``：语言切换`n- ``PBE-Update-Fixer-v1.exe``：卡更新修复"
+          }
+          elseif ($major -eq 2) {
+            [void]$targets.Add('dist\PBE-Toolkit-v2.exe')
+            $desc = "**v2**：合并版，一个程序两个页签：语言切换 + 卡更新修复。"
+          }
+          else {
+            [void]$targets.Add('dist\PBE-Toolkit-v3.exe')
+            $desc = "**v3**：合并版再加「下载更新」页：选定目录、取官方安装器、由官方客户端拉取并增量更新。"
+          }
+
           $notes = "Windows 单文件工具，内置管理员提权清单，双击即运行。`n`n" +
-                   "**三个版本并存，按需选一个**：`n`n" +
-                   "| 版本 | 文件 | 内容 |`n" +
-                   "|---|---|---|`n" +
-                   "| v1 | ``PBE-Locale-Switcher-v1.exe`` / ``PBE-Update-Fixer-v1.exe`` | 两个独立单文件，各自只干一件事 |`n" +
-                   "| v2 | ``PBE-Toolkit-v2.exe`` | 合并版，一个程序两个页签：语言切换 + 卡更新修复 |`n" +
-                   "| v3 | ``PBE-Toolkit-v3.exe`` | 合并版再加下载器页：选定目录、取官方安装器、拉官方客户端做增量更新 |`n`n" +
+                   $desc + "`n`n" +
+                   "本 Release 只包含本代程序，不打前代、不打包。其它版本在 Releases 列表里各自独立发布。`n`n" +
                    "内置图标由构建脚本用 GDI+ 现画（蓝底方牌 + PBE），不依赖任何图片文件。`n`n" +
                    "系统要求：Windows 10/11 64 位，自带 .NET Framework 4.8。二进制由本仓库源码在 GitHub Actions 上编译产出。"
-
-          $targets = New-Object System.Collections.ArrayList
-          [void]$targets.Add('dist\PBE-Locale-Switcher-v1.exe')
-          [void]$targets.Add('dist\PBE-Update-Fixer-v1.exe')
-          if ($major -ge 2) { [void]$targets.Add('dist\PBE-Toolkit-v2.exe') }
-          if ($major -ge 3) { [void]$targets.Add('dist\PBE-Toolkit-v3.exe') }
 
           $upload = @()
           foreach ($t in $targets) {
@@ -84,6 +91,7 @@ jobs:
             "ERROR: no binaries to upload" | Add-Content -LiteralPath $log
             exit 1
           }
+          "planned assets: $($upload.Count)" | Add-Content -LiteralPath $log
 
           gh release view $tag 2>$null | Out-Null
           if ($LASTEXITCODE -eq 0) {
