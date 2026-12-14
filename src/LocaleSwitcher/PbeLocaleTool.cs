@@ -1,0 +1,1102 @@
+// PBE 语言切换器 —— 独立单文件 GUI 工具
+// 通过客户端自身配置切换界面语言：关闭客户端 -> 备份 -> 改 yaml 的 locale 字段 -> 可一键还原
+// 特性：不常驻、不写注册表、不装服务、不设开机自启、不替换任何 pak/wad
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace PbeLocaleTool
+{
+    static class P
+    {
+        public static readonly Color Bg       = Color.FromArgb(0x0E, 0x11, 0x16);
+        public static readonly Color Card     = Color.FromArgb(0x16, 0x1B, 0x23);
+        public static readonly Color CardHi   = Color.FromArgb(0x1D, 0x24, 0x2E);
+        public static readonly Color Border   = Color.FromArgb(0x27, 0x2F, 0x3C);
+        public static readonly Color Text     = Color.FromArgb(0xE8, 0xEC, 0xF3);
+        public static readonly Color Sub      = Color.FromArgb(0x8B, 0x96, 0xA8);
+        public static readonly Color Dim      = Color.FromArgb(0x5E, 0x6A, 0x7D);
+        public static readonly Color Accent   = Color.FromArgb(0x3B, 0x82, 0xF6);
+        public static readonly Color AccentHi = Color.FromArgb(0x55, 0x94, 0xF8);
+        public static readonly Color Ok       = Color.FromArgb(0x34, 0xD3, 0x99);
+        public static readonly Color Warn     = Color.FromArgb(0xF5, 0x9E, 0x0B);
+        public static readonly Color Err      = Color.FromArgb(0xEF, 0x44, 0x44);
+        public static readonly Color LogBg    = Color.FromArgb(0x0A, 0x0D, 0x12);
+    }
+
+    static class U
+    {
+        public static GraphicsPath Round(Rectangle r, int rad)
+        {
+            var p = new GraphicsPath();
+            if (rad <= 0) { p.AddRectangle(r); return p; }
+            int d = rad * 2;
+            if (d > r.Width) d = r.Width;
+            if (d > r.Height) d = r.Height;
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d - 1, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d - 1, r.Bottom - d - 1, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d - 1, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+        public static void FillRound(Graphics g, Rectangle r, int rad, Color c)
+        {
+            using (var path = Round(r, rad))
+            using (var b = new SolidBrush(c))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.FillPath(b, path);
+            }
+        }
+        public static void StrokeRound(Graphics g, Rectangle r, int rad, Color c, float w)
+        {
+            using (var path = Round(r, rad))
+            using (var pn = new Pen(c, w))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.DrawPath(pn, path);
+            }
+        }
+        public static string Ellipsis(Graphics g, string s, Font f, int maxW)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            if (TextRenderer.MeasureText(g, s, f).Width <= maxW) return s;
+            string t = s;
+            while (t.Length > 4)
+            {
+                t = t.Substring(0, t.Length - 1);
+                if (TextRenderer.MeasureText(g, t + "...", f).Width <= maxW) return t + "...";
+            }
+            return t;
+        }
+    }
+
+    class Card : Panel
+    {
+        public Card()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+            BackColor = P.Bg;
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(P.Bg);
+            var r = new Rectangle(0, 0, Width - 1, Height - 1);
+            U.FillRound(g, r, 10, P.Card);
+            U.StrokeRound(g, r, 10, P.Border, 1f);
+        }
+    }
+
+    class RoundButton : Control
+    {
+        public bool Primary = false;
+        public bool Danger = false;
+        public Color Surface = P.Bg;
+        bool hover = false, down = false;
+        public RoundButton()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Cursor = Cursors.Hand;
+            Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Regular);
+            BackColor = P.Bg;
+        }
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; down = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { down = true; Invalidate(); base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(Surface);
+            var r = new Rectangle(0, 0, Width - 1, Height - 1);
+            Color bg, fg, bd;
+            if (Primary) { bg = down ? Color.FromArgb(0x2C, 0x66, 0xC9) : (hover ? P.AccentHi : P.Accent); fg = Color.White; bd = bg; }
+            else if (Danger) { bg = down ? Color.FromArgb(0x5A, 0x1F, 0x1F) : (hover ? Color.FromArgb(0x3A, 0x1A, 0x1A) : P.CardHi); fg = P.Err; bd = hover ? P.Err : P.Border; }
+            else { bg = hover ? P.CardHi : Color.FromArgb(0x1A, 0x20, 0x29); fg = P.Text; bd = hover ? Color.FromArgb(0x3A, 0x44, 0x55) : P.Border; }
+            U.FillRound(g, r, 7, bg);
+            U.StrokeRound(g, r, 7, bd, 1f);
+            TextRenderer.DrawText(g, Text, Font, r, fg, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        }
+    }
+
+    class DarkColors : ProfessionalColorTable
+    {
+        public override Color MenuItemSelected { get { return P.Accent; } }
+        public override Color MenuItemSelectedGradientBegin { get { return P.Accent; } }
+        public override Color MenuItemSelectedGradientEnd { get { return P.Accent; } }
+        public override Color MenuItemBorder { get { return P.Accent; } }
+        public override Color MenuBorder { get { return P.Border; } }
+        public override Color ToolStripDropDownBackground { get { return P.CardHi; } }
+        public override Color ImageMarginGradientBegin { get { return P.CardHi; } }
+        public override Color ImageMarginGradientMiddle { get { return P.CardHi; } }
+        public override Color ImageMarginGradientEnd { get { return P.CardHi; } }
+        public override Color SeparatorDark { get { return P.Border; } }
+        public override Color SeparatorLight { get { return P.Border; } }
+    }
+
+    class LangPicker : Control
+    {
+        public string Value = "zh_CN";
+        public event EventHandler ValueChanged;
+        bool hover;
+        readonly ContextMenuStrip menu;
+
+        public LangPicker(string[] items)
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Font = new Font("Consolas", 10.5f, FontStyle.Bold);
+            BackColor = P.Card;
+            Cursor = Cursors.Hand;
+            Height = 32;
+
+            menu = new ContextMenuStrip();
+            menu.Renderer = new ToolStripProfessionalRenderer(new DarkColors());
+            menu.BackColor = P.CardHi;
+            menu.ForeColor = P.Text;
+            menu.ShowImageMargin = false;
+            menu.Padding = new Padding(2);
+            foreach (var it in items)
+            {
+                var mi = new ToolStripMenuItem(it);
+                mi.ForeColor = P.Text;
+                mi.BackColor = P.CardHi;
+                mi.Font = new Font("Consolas", 10f);
+                string v = it;
+                mi.Click += (s, e) =>
+                {
+                    if (Value != v) { Value = v; Invalidate(); if (ValueChanged != null) ValueChanged(this, EventArgs.Empty); }
+                };
+                menu.Items.Add(mi);
+            }
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnClick(EventArgs e)
+        {
+            menu.Show(this, new Point(0, Height + 2));
+            base.OnClick(e);
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(Parent != null ? Parent.BackColor : P.Card);
+            var r = new Rectangle(0, 0, Width - 1, Height - 1);
+            U.FillRound(g, r, 7, hover ? Color.FromArgb(0x22, 0x2A, 0x36) : P.CardHi);
+            U.StrokeRound(g, r, 7, hover ? P.Accent : Color.FromArgb(0x33, 0x3D, 0x4C), 1f);
+            TextRenderer.DrawText(g, Value, Font, new Rectangle(14, 0, Width - 44, Height), P.Text,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            int cx = Width - 22, cy = Height / 2;
+            using (var pn = new Pen(P.Sub, 1.8f))
+            {
+                g.DrawLine(pn, cx - 5, cy - 2, cx, cy + 3);
+                g.DrawLine(pn, cx, cy + 3, cx + 5, cy - 2);
+            }
+        }
+    }
+
+    class DarkCheck : CheckBox
+    {
+        public DarkCheck()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+            Font = new Font("Microsoft YaHei UI", 9.2f);
+            ForeColor = P.Sub;
+            BackColor = P.Card;
+            Cursor = Cursors.Hand;
+            Height = 24;
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(BackColor);
+            int s = 16, y = (Height - s) / 2;
+            var box = new Rectangle(0, y, s, s);
+            if (Checked) { U.FillRound(g, box, 4, P.Accent); }
+            else { U.FillRound(g, box, 4, Color.FromArgb(0x1E, 0x25, 0x31)); U.StrokeRound(g, box, 4, P.Border, 1f); }
+            if (Checked)
+            {
+                using (var pn = new Pen(Color.White, 2f))
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.DrawLines(pn, new Point[] {
+                        new Point(4, y + 8), new Point(7, y + 11), new Point(12, y + 5) });
+                }
+            }
+            TextRenderer.DrawText(g, Text, Font, new Rectangle(s + 8, 0, Width - s - 8, Height), ForeColor,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+        }
+    }
+
+    class RowView : Control
+    {
+        public string Title = "";
+        public string PathText = "";
+        public string ValueText = "";
+        public int State = 0;      // 0 未知/灰 1 已对齐(绿) 2 不一致(黄) 3 缺失(红) 4 未启用(灰)
+        public bool Hover = false;
+        public RowView()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+            BackColor = P.Card;
+            Cursor = Cursors.Hand;
+        }
+        protected override void OnMouseEnter(EventArgs e) { Hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { Hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(P.Card);
+            var r = new Rectangle(0, 1, Width - 1, Height - 3);
+            if (Hover) U.FillRound(g, r, 7, P.CardHi);
+
+            Color dot = State == 1 ? P.Ok : State == 2 ? P.Warn : State == 3 ? P.Err : P.Dim;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var b = new SolidBrush(Color.FromArgb(48, dot))) g.FillEllipse(b, 12, Height / 2 - 7, 14, 14);
+            using (var b = new SolidBrush(dot)) g.FillEllipse(b, 15, Height / 2 - 4, 8, 8);
+
+            var fTitle = new Font("Microsoft YaHei UI", 10f, FontStyle.Regular);
+            var fPath = new Font("Consolas", 8f);
+            var fVal = new Font("Consolas", 9f, FontStyle.Bold);
+
+            int x = 36;
+            int badgeW = 0;
+            string badge = ValueText;
+            if (!string.IsNullOrEmpty(badge)) badgeW = TextRenderer.MeasureText(g, badge, fVal).Width + 20;
+            int textW = Width - x - badgeW - 24 - 20;
+
+            TextRenderer.DrawText(g, U.Ellipsis(g, Title, fTitle, textW), fTitle,
+                new Rectangle(x, Height / 2 - 19, textW, 18), State == 4 ? P.Dim : P.Text, TextFormatFlags.Left | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, U.Ellipsis(g, PathText, fPath, textW), fPath,
+                new Rectangle(x, Height / 2 + 1, textW, 16), P.Dim, TextFormatFlags.Left | TextFormatFlags.NoPadding);
+
+            if (!string.IsNullOrEmpty(badge))
+            {
+                var br = new Rectangle(Width - badgeW - 16, Height / 2 - 12, badgeW, 24);
+                Color bb = State == 1 ? Color.FromArgb(38, P.Ok) : State == 2 ? Color.FromArgb(38, P.Warn) : State == 3 ? Color.FromArgb(38, P.Err) : Color.FromArgb(24, 0x30, 0x3B, 0x4B);
+                U.FillRound(g, br, 6, bb);
+                TextRenderer.DrawText(g, badge, fVal, br, dot, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            }
+            fTitle.Dispose(); fPath.Dispose(); fVal.Dispose();
+        }
+    }
+
+    class MainForm : Form
+    {
+        const string APP = "PBE 语言切换器";
+        const string VER = "1.0";
+
+        readonly List<RowView> rows = new List<RowView>();
+        LangPicker combo;
+        DarkCheck chkLive, chkClose, chkLaunch, chkLock;
+        RoundButton btnApply, btnRestore, btnRefresh, btnOpen, btnLog, btnUnlock;
+        RichTextBox log;
+        Label lblTargetHint;
+
+        public MainForm()
+        {
+            Text = APP;
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.CenterScreen;
+            ClientSize = new Size(900, 740);
+            BackColor = P.Bg;
+            Font = new Font("Microsoft YaHei UI", 9f);
+            DoubleBuffered = true;
+            KeyPreview = true;
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+
+            BuildTitleBar();
+            BuildLangCard();
+            BuildRows();
+            BuildButtons();
+            BuildLog();
+
+            KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) Close(); };
+
+            Shown += (s, e) => { Refresh_(); Append("程序已启动。纯本地操作，不联网、不驻留、不写注册表。", P.Ok); };
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get { var cp = base.CreateParams; cp.ClassStyle |= 0x20000; return cp; }
+        }
+
+        // ---------- 顶栏 ----------
+        Panel titleBar;
+        void BuildTitleBar()
+        {
+            titleBar = new Panel { Bounds = new Rectangle(0, 0, 900, 68), BackColor = P.Bg };
+            titleBar.MouseDown += DragMove;
+            Controls.Add(titleBar);
+
+            var logo = new Panel { Bounds = new Rectangle(24, 18, 32, 32), BackColor = P.Bg };
+            logo.Paint += (s, e) =>
+            {
+                var g = e.Graphics;
+                U.FillRound(g, new Rectangle(0, 0, 31, 31), 8, P.Accent);
+                TextRenderer.DrawText(g, "语", new Font("Microsoft YaHei UI", 12f, FontStyle.Bold),
+                    new Rectangle(0, 0, 31, 31), Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            };
+            logo.MouseDown += DragMove;
+            titleBar.Controls.Add(logo);
+
+            var t = new Label
+            {
+                Text = APP,
+                Font = new Font("Microsoft YaHei UI", 14f, FontStyle.Regular),
+                ForeColor = P.Text,
+                AutoSize = false,
+                Bounds = new Rectangle(68, 14, 320, 26),
+                BackColor = Color.Transparent
+            };
+            t.MouseDown += DragMove;
+            titleBar.Controls.Add(t);
+
+            var st = new Label
+            {
+                Text = "独立运行 · 不常驻 · 无服务 · 无开机自启 · 仅改配置文件",
+                Font = new Font("Microsoft YaHei UI", 8.6f),
+                ForeColor = P.Dim,
+                AutoSize = false,
+                Bounds = new Rectangle(68, 39, 480, 18),
+                BackColor = Color.Transparent
+            };
+            st.MouseDown += DragMove;
+            titleBar.Controls.Add(st);
+
+            var close = new Label
+            {
+                Text = "✕", Font = new Font("Segoe UI", 11f), ForeColor = P.Sub,
+                TextAlign = ContentAlignment.MiddleCenter,
+                Bounds = new Rectangle(858, 16, 30, 30), BackColor = Color.Transparent
+            };
+            close.MouseEnter += (s, e) => { close.ForeColor = P.Err; close.BackColor = Color.FromArgb(0x2A, 0x16, 0x18); };
+            close.MouseLeave += (s, e) => { close.ForeColor = P.Sub; close.BackColor = Color.Transparent; };
+            close.Click += (s, e) => Close();
+            titleBar.Controls.Add(close);
+
+            var min = new Label
+            {
+                Text = "—", Font = new Font("Segoe UI", 11f), ForeColor = P.Sub,
+                TextAlign = ContentAlignment.MiddleCenter,
+                Bounds = new Rectangle(824, 16, 30, 30), BackColor = Color.Transparent
+            };
+            min.MouseEnter += (s, e) => { min.ForeColor = P.Text; min.BackColor = P.CardHi; };
+            min.MouseLeave += (s, e) => { min.ForeColor = P.Sub; min.BackColor = Color.Transparent; };
+            min.Click += (s, e) => WindowState = FormWindowState.Minimized;
+            titleBar.Controls.Add(min);
+
+            bool admin = IsAdmin();
+            var badge = new Label
+            {
+                Text = admin ? "管理员" : "受限权限",
+                Font = new Font("Microsoft YaHei UI", 8f),
+                ForeColor = admin ? P.Ok : P.Warn,
+                BackColor = Color.Transparent,
+                TextAlign = ContentAlignment.MiddleRight,
+                Bounds = new Rectangle(700, 22, 112, 20)
+            };
+            titleBar.Controls.Add(badge);
+        }
+
+        void DragMove(object s, MouseEventArgs e) { }
+
+        public static bool IsAdmin()
+        {
+            try
+            {
+                var id = System.Security.Principal.WindowsIdentity.GetCurrent();
+                var pr = new System.Security.Principal.WindowsPrincipal(id);
+                return pr.IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+            }
+            catch { return false; }
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (m.Msg == 0x84) // WM_NCHITTEST：顶栏空白区当标题栏拖动
+            {
+                long lp = m.LParam.ToInt64();
+                int sx = (short)(lp & 0xFFFF);
+                int sy = (short)((lp >> 16) & 0xFFFF);
+                var p = PointToClient(new Point(sx, sy));
+                if (p.Y >= 0 && p.Y < 62 && p.X > 4 && p.X < 810)
+                    m.Result = (IntPtr)2; // HTCAPTION
+            }
+        }
+
+        // ---------- 语言卡片 ----------
+        void BuildLangCard()
+        {
+            var card = new Card { Bounds = new Rectangle(24, 80, 852, 140) };
+            Controls.Add(card);
+
+            var h = new Label
+            {
+                Text = "目标语言", Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold),
+                ForeColor = P.Text, Bounds = new Rectangle(20, 12, 120, 20), BackColor = P.Card
+            };
+            card.Controls.Add(h);
+
+            combo = new LangPicker(new string[] { "zh_CN", "zh_TW", "zh_MY", "en_US", "ko_KR", "ja_JP" });
+            combo.Bounds = new Rectangle(20, 36, 220, 32);
+            combo.Value = "zh_CN";
+            combo.ValueChanged += (s, e) => { UpdateHint(); Refresh_(); };
+            card.Controls.Add(combo);
+
+            lblTargetHint = new Label
+            {
+                Text = "",
+                Font = new Font("Microsoft YaHei UI", 8.5f),
+                ForeColor = P.Dim,
+                AutoSize = false,
+                Bounds = new Rectangle(256, 12, 576, 34),
+                BackColor = P.Card
+            };
+            card.Controls.Add(lblTargetHint);
+
+            chkLive = new DarkCheck
+            {
+                Text = "同时处理正式服清单",
+                Bounds = new Rectangle(256, 44, 220, 24), BackColor = P.Card, Checked = true
+            };
+            chkLive.CheckedChanged += (s, e) => Refresh_();
+            card.Controls.Add(chkLive);
+
+            chkClose = new DarkCheck
+            {
+                Text = "应用前关闭客户端",
+                Bounds = new Rectangle(566, 44, 200, 24), BackColor = P.Card, Checked = true
+            };
+            card.Controls.Add(chkClose);
+
+            chkLock = new DarkCheck
+            {
+                Text = "应用后锁定只读（防覆写）",
+                Bounds = new Rectangle(256, 70, 220, 24), BackColor = P.Card, Checked = true
+            };
+            card.Controls.Add(chkLock);
+
+            chkLaunch = new DarkCheck
+            {
+                Text = "应用后启动客户端",
+                Bounds = new Rectangle(566, 70, 200, 24), BackColor = P.Card, Checked = true
+            };
+            card.Controls.Add(chkLaunch);
+
+            var pbe = new Label
+            {
+                Text = "", Font = new Font("Consolas", 8.2f), ForeColor = P.Dim,
+                Bounds = new Rectangle(20, 114, 576, 16), BackColor = P.Card, Name = "lblPbe"
+            };
+            card.Controls.Add(pbe);
+
+            var btnRedetect = new RoundButton
+            {
+                Text = "重新检测", Surface = P.Card, Bounds = new Rectangle(606, 106, 96, 28),
+                Font = new Font("Microsoft YaHei UI", 8.5f)
+            };
+            btnRedetect.Click += (s, e) =>
+            {
+                Discover();
+                foreach (var line in pd.Trace) Append(line, P.Sub);
+                Refresh_();
+                Append(pbeRoot == null ? "仍未找到 PBE 目录，请用【指定目录】手动选择。" : "检测完成：" + pbeRoot, pbeRoot == null ? P.Warn : P.Ok);
+            };
+            card.Controls.Add(btnRedetect);
+
+            var btnPick = new RoundButton
+            {
+                Text = "指定目录", Surface = P.Card, Bounds = new Rectangle(710, 106, 96, 28),
+                Font = new Font("Microsoft YaHei UI", 8.5f)
+            };
+            btnPick.Click += (s, e) => PickDir();
+            card.Controls.Add(btnPick);
+        }
+
+        void PickDir()
+        {
+            using (var fbd = new FolderBrowserDialog())
+            {
+                fbd.Description = "选择 PBE 的安装目录（应包含 LeagueClient.exe 或 Config 文件夹）";
+                fbd.ShowNewFolderButton = false;
+                if (pbeRoot != null) fbd.SelectedPath = pbeRoot;
+                if (fbd.ShowDialog(this) != DialogResult.OK) return;
+
+                string d = fbd.SelectedPath;
+                if (!PathDetector.IsPbeDir(d))
+                {
+                    var r = MessageBox.Show(
+                        "该目录里没找到 LeagueClient.exe、LeagueClientUx.exe 或 Config\\LeagueClientSettings.yaml。\n\n" +
+                        "选中的是：\n" + d + "\n\n仍要保存这个路径吗？",
+                        APP, MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                    if (r != DialogResult.Yes) return;
+                }
+
+                PathDetector.SaveOverride(d);
+                Discover();
+                Refresh_();
+                Append("已手动指定 PBE 目录：" + d + (Directory.Exists(d) ? "" : "（注意：该目录当前不存在）"), P.Ok);
+            }
+        }
+
+        void UpdateHint()
+        {
+            string lang = combo.Value;
+            if (lang == "zh_CN")
+                lblTargetHint.Text = "把 locale 字段写成 zh_CN。PBE 自带官方简中资源，客户端以 --locale=zh_CN 启动即可显示中文。";
+            else if (lang == "en_US")
+                lblTargetHint.Text = "恢复英文。PBE 默认语言，可用它排查中文导致的显示异常。";
+            else
+                lblTargetHint.Text = "写入 " + lang + "。注意：仅当该语言在 product_settings 的 available_locales 中时才稳定生效。";
+        }
+
+        // ---------- 配置文件行 ----------
+        void BuildRows()
+        {
+            var card = new Card { Bounds = new Rectangle(24, 230, 852, 296) };
+            Controls.Add(card);
+
+            var h = new Label
+            {
+                Text = "配置文件状态", Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold),
+                ForeColor = P.Text, Bounds = new Rectangle(20, 14, 160, 20), BackColor = P.Card
+            };
+            card.Controls.Add(h);
+
+            var tip = new Label
+            {
+                Text = "点击任意一行可在资源管理器中定位该文件",
+                Font = new Font("Microsoft YaHei UI", 8.4f), ForeColor = P.Dim,
+                Bounds = new Rectangle(150, 16, 400, 18), BackColor = P.Card
+            };
+            card.Controls.Add(tip);
+
+            string[] titles = { "PBE 产品清单", "Riot Client 全局配置", "PBE 客户端配置 (LCU)", "正式服产品清单" };
+            for (int i = 0; i < 4; i++)
+            {
+                var rv = new RowView { Bounds = new Rectangle(12, 40 + i * 62, 828, 58) };
+                int idx = i;
+                rv.Click += (s, e) => RevealFile(idx);
+                card.Controls.Add(rv);
+                rows.Add(rv);
+            }
+        }
+
+        // ---------- 按钮 ----------
+        void BuildButtons()
+        {
+            btnApply = new RoundButton { Text = "应用语言设置", Primary = true, Bounds = new Rectangle(24, 536, 168, 42) };
+            btnApply.Click += (s, e) => Apply();
+
+            btnRestore = new RoundButton { Text = "从备份还原", Danger = true, Bounds = new Rectangle(200, 536, 130, 42) };
+            btnRestore.Click += (s, e) => Restore();
+
+            btnUnlock = new RoundButton { Text = "解除只读锁定", Bounds = new Rectangle(338, 536, 120, 42) };
+            btnUnlock.Click += (s, e) => UnlockAll(true);
+
+            btnRefresh = new RoundButton { Text = "刷新状态", Bounds = new Rectangle(466, 536, 100, 42) };
+            btnRefresh.Click += (s, e) => { Refresh_(); Append("已刷新状态。", P.Sub); };
+
+            btnOpen = new RoundButton { Text = "打开 PBE 目录", Bounds = new Rectangle(574, 536, 130, 42) };
+            btnOpen.Click += (s, e) => OpenDir(pbeRoot);
+
+            btnLog = new RoundButton { Text = "读取客户端实际语言", Bounds = new Rectangle(712, 536, 150, 42) };
+            btnLog.Click += (s, e) => ReadClientLocale();
+
+            Controls.Add(btnApply); Controls.Add(btnRestore); Controls.Add(btnUnlock);
+            Controls.Add(btnRefresh); Controls.Add(btnOpen); Controls.Add(btnLog);
+        }
+
+        // ---------- 日志 ----------
+        void BuildLog()
+        {
+            var card = new Card { Bounds = new Rectangle(24, 588, 852, 130) };
+            Controls.Add(card);
+
+            var h = new Label
+            {
+                Text = "操作日志", Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold),
+                ForeColor = P.Text, Bounds = new Rectangle(20, 10, 100, 20), BackColor = P.Card
+            };
+            card.Controls.Add(h);
+
+            log = new RichTextBox
+            {
+                Bounds = new Rectangle(16, 32, 820, 84),
+                BackColor = P.LogBg, ForeColor = Color.FromArgb(0xB6, 0xC2, 0xD4),
+                BorderStyle = BorderStyle.None, ReadOnly = true,
+                Font = new Font("Consolas", 8.8f), ScrollBars = RichTextBoxScrollBars.Vertical,
+                DetectUrls = false
+            };
+            card.Controls.Add(log);
+        }
+
+        void Append(string msg, Color c)
+        {
+            if (log == null) return;
+            log.SelectionStart = log.TextLength;
+            log.SelectionLength = 0;
+            log.SelectionColor = P.Dim;
+            log.AppendText("[" + DateTime.Now.ToString("HH:mm:ss") + "] ");
+            log.SelectionColor = c;
+            log.AppendText(msg + "\n");
+            log.SelectionStart = log.TextLength;
+            log.ScrollToCaret();
+        }
+
+        // ---------- 路径发现 ----------
+        readonly PathDetector pd = new PathDetector();
+
+        string pbeRoot { get { return pd.PbeRoot; } }
+        string rcRoot { get { return pd.RiotClientRoot; } }
+        string PbeProductFile { get { return pd.PbeProductFile; } }
+        string LiveProductFile { get { return pd.LiveProductFile; } }
+        string RcConfigFile { get { return pd.RcConfig; } }
+        string LcuFile { get { return pd.LcuFile; } }
+
+        static readonly Regex ReLocale = new Regex(@"^(\s*locale\s*:\s*)(.*)$", RegexOptions.Multiline);
+        static readonly Regex ReKey = new Regex(@"^\s*locale\s*:\s*""?([^""\r\n]*)""?\s*$", RegexOptions.Multiline);
+
+        static Encoding ReadEnc(string path, out bool bom)
+        {
+            var b = File.ReadAllBytes(path);
+            bom = b.Length >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF;
+            return new UTF8Encoding(false);
+        }
+
+        string ReadAllSmart(string path)
+        {
+            bool bom;
+            var enc = ReadEnc(path, out bom);
+            string s = File.ReadAllText(path, enc);
+            if (bom && s.Length > 0 && s[0] == '\uFEFF') s = s.Substring(1);
+            return s;
+        }
+
+        void WriteAllSmart(string path, string text)
+        {
+            bool bom;
+            ReadEnc(path, out bom);
+            File.WriteAllText(path, text, new UTF8Encoding(bom));
+        }
+
+        List<string> GetLocales(string path)
+        {
+            var res = new List<string>();
+            if (path == null || !File.Exists(path)) return res;
+            try
+            {
+                string s = ReadAllSmart(path);
+                foreach (Match m in ReKey.Matches(s))
+                {
+                    string v = m.Groups[1].Value.Trim();
+                    if (!string.IsNullOrEmpty(v)) res.Add(v);
+                }
+            }
+            catch { }
+            return res;
+        }
+
+        void Discover()
+        {
+            pd.Detect();
+        }
+
+        // ---------- 刷新 ----------
+        void Refresh_()
+        {
+            string lang = combo.Value;
+            Discover();
+
+            var found = FindLabel(Controls);
+
+            string text0 = pbeRoot == null
+                ? "未检测到 PBE 目录 · 点右侧【指定目录】手动选择，或先启动一次客户端让系统写入元数据"
+                : "PBE：" + pbeRoot + "   [来源：" + pd.PbeSource + "]";
+            if (found != null) found.Text = text0;
+
+            SetRow(0, "PBE 产品清单", @"Metadata\league_of_legends.pbe\league_of_legends.pbe.product_settings.yaml", PbeProductFile, lang, true);
+            SetRow(1, "Riot Client 全局配置", @"Riot Client\Config\RiotClientSettings.yaml", RcConfigFile, lang, true);
+            SetRow(2, "PBE 客户端配置 (LCU)", @"Config\LeagueClientSettings.yaml", LcuFile, lang, pbeRoot != null);
+            SetRow(3, "正式服产品清单（可选）", @"Metadata\league_of_legends.live\league_of_legends.live.product_settings.yaml", LiveProductFile, lang, chkLive.Checked);
+
+            if (btnApply != null) btnApply.Enabled = pbeRoot != null || File.Exists(LiveProductFile);
+        }
+
+        Label FindLabel(Control.ControlCollection cs)
+        {
+            foreach (Control c in cs)
+            {
+                var l = c as Label;
+                if (l != null && l.Name == "lblPbe") return l;
+                if (c.Controls.Count > 0)
+                {
+                    var inner = FindLabel(c.Controls);
+                    if (inner != null) return inner;
+                }
+            }
+            return null;
+        }
+
+        void SetRow(int i, string title, string shortPath, string fullPath, string lang, bool enabled)
+        {
+            var rv = rows[i];
+            rv.Title = title;
+            rv.Tag = fullPath;
+
+            bool exists = fullPath != null && File.Exists(fullPath);
+            bool ro = exists && IsReadOnly(fullPath);
+            rv.PathText = (ro ? "[只读] " : "") + shortPath;
+
+            if (!enabled) { rv.ValueText = "未启用"; rv.State = 4; rv.Invalidate(); return; }
+            if (!exists) { rv.ValueText = "缺失"; rv.State = 3; rv.Invalidate(); return; }
+
+            var vals = GetLocales(fullPath);
+            if (vals.Count == 0) { rv.ValueText = "无 locale"; rv.State = 2; rv.Invalidate(); return; }
+
+            bool allMatch = vals.All(v => string.Equals(v, lang, StringComparison.OrdinalIgnoreCase));
+            rv.ValueText = string.Join(" / ", vals.Distinct().ToArray());
+            rv.State = allMatch ? 1 : 2;
+            rv.Invalidate();
+        }
+
+        // ---------- 应用 ----------
+        void Apply()
+        {
+            string lang = combo.Value;
+            if (pbeRoot == null && !File.Exists(LiveProductFile))
+            {
+                Append("未检测到 PBE 安装目录，也没有可用配置，已中止。请点【指定目录】手动选择 PBE 目录。", P.Err);
+                return;
+            }
+
+            var procs = ClientProcesses();
+            if (procs.Count > 0)
+            {
+                if (!chkClose.Checked)
+                {
+                    var r = MessageBox.Show(
+                        "检测到客户端正在运行（" + string.Join("、", procs.ToArray()) + "）。\n\n" +
+                        "客户端运行时会实时回写配置，直接修改会被覆盖。\n是否关闭这些进程后继续？",
+                        APP, MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                    if (r != DialogResult.Yes) { Append("用户取消：客户端在运行，未做修改。", P.Warn); return; }
+                }
+                KillClients(procs);
+            }
+
+            Discover();
+            int changed = 0, skipped = 0;
+            var targets = new List<KeyValuePair<string, string>>();
+            targets.Add(new KeyValuePair<string, string>("PBE 产品清单", PbeProductFile));
+            targets.Add(new KeyValuePair<string, string>("Riot Client 全局", RcConfigFile));
+            if (LcuFile != null) targets.Add(new KeyValuePair<string, string>("PBE 客户端 (LCU)", LcuFile));
+            if (chkLive.Checked) targets.Add(new KeyValuePair<string, string>("正式服产品清单", LiveProductFile));
+
+            foreach (var t in targets)
+            {
+                if (!File.Exists(t.Value)) { Append("跳过（文件不存在）：" + t.Key, P.Warn); skipped++; continue; }
+                if (!CanWrite(t.Value))
+                {
+                    Append("权限不足：" + t.Key + " 受系统保护，需以管理员身份运行本程序。", P.Err);
+                    skipped++; continue;
+                }
+                try
+                {
+                    var before = GetLocales(t.Value);
+                    int n = RewriteLocale(t.Value, lang);
+                    var after = GetLocales(t.Value);
+                    if (n == 0) { Append("未命中 locale 字段：" + t.Key, P.Warn); skipped++; continue; }
+                    Append(t.Key + "  locale " + string.Join("/", before.ToArray()) + " → " + string.Join("/", after.ToArray()), P.Ok);
+                    changed++;
+                }
+                catch (Exception ex) { Append("写入失败 " + t.Key + "：" + ex.Message, P.Err); skipped++; }
+            }
+
+            Append("完成：成功 " + changed + " 项，跳过 " + skipped + " 项。目标语言 " + lang + "。", changed > 0 ? P.Ok : P.Warn);
+
+            if (chkLock.Checked && changed > 0)
+                LockFiles(targets.ConvertAll(x => x.Value), true);
+
+            Refresh_();
+
+            if (chkLaunch.Checked) LaunchClient();
+        }
+
+        // ---------- 只读锁定 ----------
+        void LockFiles(List<string> paths, bool announce)
+        {
+            int locked = 0;
+            foreach (var p in paths)
+            {
+                if (p == null || !File.Exists(p)) continue;
+                if (IsReadOnly(p)) { locked++; continue; }
+                try
+                {
+                    SetReadOnly(p, true);
+                    if (IsReadOnly(p)) locked++;
+                    if (announce) Append("已锁定只读：" + Path.GetFileName(p), P.Ok);
+                }
+                catch (UnauthorizedAccessException) { Append("锁定失败（需管理员权限）：" + Path.GetFileName(p), P.Err); }
+                catch (Exception ex) { Append("锁定失败 " + Path.GetFileName(p) + "：" + ex.Message, P.Err); }
+            }
+            if (announce) Append("只读锁定完成，共 " + locked + " 个文件。客户端将无法覆写这些配置；若客户端提示“设置无法保存”，点【解除只读锁定】即可。", P.Ok);
+        }
+
+        void UnlockAll(bool announce)
+        {
+            Discover();
+            var paths = new List<string> { PbeProductFile, LiveProductFile, RcConfigFile };
+            if (LcuFile != null) paths.Add(LcuFile);
+            int n = 0;
+            foreach (var p in paths)
+            {
+                if (p == null || !File.Exists(p)) continue;
+                if (!IsReadOnly(p)) continue;
+                SetReadOnly(p, false);
+                if (!IsReadOnly(p)) { n++; if (announce) Append("已解除只读：" + Path.GetFileName(p), P.Ok); }
+                else if (announce) Append("解除失败：" + Path.GetFileName(p), P.Err);
+            }
+            // 备份文件也一并解锁，否则还原时可能被挡
+            foreach (var p in paths)
+            {
+                if (p == null) continue;
+                string bak = p + ".pbel10n.bak";
+                if (File.Exists(bak) && IsReadOnly(bak)) SetReadOnly(bak, false);
+            }
+            if (announce)
+            {
+                if (n == 0) Append("当前没有处于只读锁定的配置文件。", P.Sub);
+                else Append("已解除 " + n + " 个文件的只读锁定。", P.Ok);
+            }
+            Refresh_();
+        }
+
+        int RewriteLocale(string path, string lang)
+        {
+            Backup(path);
+            string s = ReadAllSmart(path);
+            int hits = 0;
+            string outp = ReLocale.Replace(s, m =>
+            {
+                hits++;
+                return m.Groups[1].Value + "\"" + lang + "\"";
+            });
+            if (hits > 0)
+            {
+                bool ro = IsReadOnly(path);
+                if (ro) SetReadOnly(path, false);
+                try { WriteAllSmart(path, outp); }
+                finally { if (ro) SetReadOnly(path, true); }
+            }
+            return hits;
+        }
+
+        static bool IsReadOnly(string p)
+        {
+            try { return (File.GetAttributes(p) & FileAttributes.ReadOnly) != 0; }
+            catch { return false; }
+        }
+
+        static void SetReadOnly(string p, bool ro)
+        {
+            try
+            {
+                var a = File.GetAttributes(p);
+                a = ro ? (a | FileAttributes.ReadOnly) : (a & ~FileAttributes.ReadOnly);
+                File.SetAttributes(p, a);
+            }
+            catch { }
+        }
+
+        static bool CanWrite(string p)
+        {
+            try
+            {
+                bool ro = IsReadOnly(p);
+                if (ro) { SetReadOnly(p, false); }
+                bool ok = true;
+                try { using (var fs = new FileStream(p, FileMode.Open, FileAccess.Write, FileShare.ReadWrite)) { } }
+                catch { ok = false; }
+                if (ro) SetReadOnly(p, true);
+                return ok;
+            }
+            catch { return false; }
+        }
+
+        readonly Regex ReKeyOnly = new Regex(@"^(\s*)locale(\s*:\s*)(.*)$", RegexOptions.Multiline | RegexOptions.Compiled);
+
+        void Backup(string path)
+        {
+            string bak = path + ".pbel10n.bak";
+            if (File.Exists(bak)) { Append("已有原始备份，保持不动：" + Path.GetFileName(bak), P.Dim); return; }
+            File.Copy(path, bak, false);
+            Append("已备份 " + Path.GetFileName(path) + " → .pbel10n.bak", P.Sub);
+        }
+
+        // ---------- 还原 ----------
+        void Restore()
+        {
+            var files = new List<string> { PbeProductFile, RcConfigFile, LiveProductFile };
+            if (LcuFile != null) files.Add(LcuFile);
+
+            int n = 0;
+            var procs = ClientProcesses();
+            if (procs.Count > 0) KillClients(procs);
+
+            // 还原前先解锁，否则只读文件会被挡住
+            UnlockAll(false);
+
+            foreach (var f in files)
+            {
+                string bak = f + ".pbel10n.bak";
+                if (!File.Exists(bak)) continue;
+                try
+                {
+                    bool ro = IsReadOnly(f);
+                    if (ro) SetReadOnly(f, false);
+                    File.Copy(bak, f, true);
+                    if (ro) SetReadOnly(f, true);
+                    Append("已还原 " + Path.GetFileName(f), P.Ok);
+                    n++;
+                }
+                catch (UnauthorizedAccessException) { Append("权限不足，无法还原 " + Path.GetFileName(f) + "（需管理员权限）", P.Err); }
+                catch (Exception ex) { Append("还原失败 " + Path.GetFileName(f) + "：" + ex.Message, P.Err); }
+            }
+
+            if (n == 0) Append("没有找到本工具的备份文件（*.pbel10n.bak），无可还原内容。", P.Warn);
+            else Append("还原完成，共 " + n + " 个文件。备份文件保留在同目录，可手动删除。", P.Ok);
+            Refresh_();
+        }
+
+        // ---------- 进程 ----------
+        List<string> ClientProcesses()
+        {
+            var names = new[] { "Riot Client", "LeagueClientUx", "LeagueClient" };
+            var res = new List<string>();
+            foreach (var n in names)
+            {
+                try { var ps = Process.GetProcessesByName(n); foreach (var p in ps) { res.Add(n); p.Dispose(); } }
+                catch { }
+            }
+            return res.Distinct().ToList();
+        }
+
+        void KillClients(List<string> names)
+        {
+            foreach (var n in names)
+            {
+                foreach (var p in Process.GetProcessesByName(n))
+                {
+                    try
+                    {
+                        p.Kill();
+                        Append("已终止进程 " + n + " (PID " + p.Id + ")", P.Warn);
+                        p.WaitForExit(3000);
+                    }
+                    catch (Exception ex) { Append("终止失败 " + n + "：" + ex.Message, P.Err); }
+                    finally { p.Dispose(); }
+                }
+            }
+            System.Threading.Thread.Sleep(600);
+        }
+
+        void LaunchClient()
+        {
+            if (rcRoot == null) { Append("未找到 Riot Client 目录，跳过启动。", P.Warn); return; }
+            string exe = Path.Combine(rcRoot, "Riot Client.exe");
+            if (!File.Exists(exe)) { Append("未找到 Riot Client.exe，跳过启动。", P.Warn); return; }
+            try
+            {
+                Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = rcRoot });
+                Append("已启动 Riot Client：" + exe, P.Ok);
+            }
+            catch (Exception ex) { Append("启动失败：" + ex.Message, P.Err); }
+        }
+
+        // ---------- 客户端实际语言 ----------
+        void ReadClientLocale()
+        {
+            if (pbeRoot == null) { Append("未找到 PBE 目录，无法读取日志。", P.Err); return; }
+            string logDir = Path.Combine(pbeRoot, @"Logs\LeagueClient Logs");
+            if (!Directory.Exists(logDir)) { Append("日志目录不存在：" + logDir, P.Warn); return; }
+
+            var files = new DirectoryInfo(logDir).GetFiles("*.log")
+                .OrderByDescending(f => f.LastWriteTime).Take(6).ToList();
+            bool any = false;
+            foreach (var fi in files)
+            {
+                try
+                {
+                    string txt = TailText(fi.FullName, 400 * 1024);
+                    var ms = Regex.Matches(txt, @"(Locale command line override:\s*'([^']*)'|Using\s+(\w+)\s+as player locale)");
+                    for (int i = Math.Max(0, ms.Count - 2); i < ms.Count; i++)
+                    {
+                        var m = ms[i];
+                        string v = m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value;
+                        Append("客户端日志：" + fi.Name + " → " + v, P.Ok);
+                        any = true;
+                    }
+                }
+                catch { }
+            }
+            if (!any) Append("日志中暂未找到语言记录（客户端可能很久未启动，或日志已轮转）。", P.Warn);
+        }
+
+        static string TailText(string path, int bytes)
+        {
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                long len = fs.Length;
+                long start = Math.Max(0, len - bytes);
+                fs.Seek(start, SeekOrigin.Begin);
+                var buf = new byte[len - start];
+                int read = fs.Read(buf, 0, buf.Length);
+                return Encoding.UTF8.GetString(buf, 0, read);
+            }
+        }
+
+        // ---------- 杂项 ----------
+        void RevealFile(int idx)
+        {
+            var rv = rows[idx];
+            string p = rv.Tag as string;
+            if (p == null || !File.Exists(p)) { Append("文件不存在，无法定位。", P.Warn); return; }
+            try { Process.Start("explorer.exe", "/select,\"" + p + "\""); } catch { }
+        }
+
+        void OpenDir(string dir)
+        {
+            if (dir == null || !Directory.Exists(dir)) { Append("目录不存在。", P.Warn); return; }
+            try { Process.Start("explorer.exe", "\"" + dir + "\""); } catch { }
+        }
+    }
+
+    static class Program
+    {
+        [STAThread]
+        static void Main()
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.ThreadException += (s, e) =>
+                MessageBox.Show(e.Exception.Message, "PBE 语言切换器 · 错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+
+            // 最高权限由内嵌 manifest 的 requireAdministrator 保证（双击即弹 UAC 提权），
+            // 此处不再做运行时自提升，避免 UAC 被策略拦截时出现反复重启。
+            Application.Run(new MainForm());
+        }
+    }
+}
