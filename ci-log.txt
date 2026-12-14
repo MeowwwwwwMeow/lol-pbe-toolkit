@@ -1,0 +1,30 @@
+=== diagnose ===
+repo: MeowwwwwwMeow/lol-pbe-toolkit
+pwsh: 7.6.10
+gh version: gh version 2.106.1 (2026-12-04)
+=== build ===
+==> Generating icon (square badge with PBE)
+    done: D:\a\lol-pbe-toolkit\lol-pbe-toolkit\dist\pbe.ico (7.8 KB)
+==> Building PBE Locale Switcher
+    done: D:\a\lol-pbe-toolkit\lol-pbe-toolkit\dist\PBE语言切换器.exe (53 KB)
+==> Building PBE Update Fixer
+    done: D:\a\lol-pbe-toolkit\lol-pbe-toolkit\dist\PBE卡更新修复.exe (50.5 KB)
+==> Building PBE Toolkit (combined)
+    done: D:\a\lol-pbe-toolkit\lol-pbe-toolkit\dist\PBE工具箱.exe (88.5 KB)
+==> Building PBE Toolkit Pro (combined + downloader)
+src\Combined\Downloader.cs(532,59): error CS1056: Unexpected character '\'
+src\Combined\Downloader.cs(532,67): error CS1056: Unexpected character '\'
+src\Combined\Downloader.cs(532,75): error CS1056: Unexpected character '\'
+src\Combined\Downloader.cs(532,84): error CS1056: Unexpected character '\'
+PBE Toolkit Pro (combined + downloader) build failed, csc exit code 1
+At D:\a\lol-pbe-toolkit\lol-pbe-toolkit\build.ps1:232 char:9
++         throw "$DisplayName build failed, csc exit code $LASTEXITCODE ...
++         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : OperationStopped: (PBE Toolkit Pro...csc exit code 1:String) [], RuntimeException
+    + FullyQualifiedErrorId : PBE Toolkit Pro (combined + downloader) build failed, csc exit code 1
+ 
+build exit: 1
+  pbe.ico 8004 bytes
+  PBE卡更新修复.exe 51712 bytes
+  PBE工具箱.exe 90624 bytes
+  PBE语言切换器.exe 54272 bytes
