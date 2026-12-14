@@ -1,0 +1,167 @@
+# LoL PBE Toolkit
+
+面向《英雄联盟》测试服（PBE）客户端的两个 Windows 小工具。都是单文件、免安装的 C# WinForms 程序，不依赖任何第三方库，运行时只需要系统自带的 .NET Framework 4.8。
+
+> 本项目为非官方工具，与 Riot Games 没有任何关联。仅供学习与个人使用，使用前请阅读文末的免责声明。
+
+## 工具一览
+
+| 工具 | 解决的问题 | 体积 |
+|---|---|---|
+| **PBE 语言切换器** | 客户端界面语言不是中文，想切回中文（或其他语言），且能一键还原 | 61 KB |
+| **PBE 卡更新修复** | 客户端卡在“正在计算”、更新进度不动、或登录一直转圈 | 61 KB |
+
+两个程序都内置 `requireAdministrator` 清单，双击即提权运行，不需要额外安装、不写注册表、不装服务、不设开机自启、不常驻后台。
+
+---
+
+## 一、PBE 语言切换器
+
+### 它做什么
+
+把客户端界面语言改成你想要的语种，并在改动前把原始配置备份好，随时可以还原。
+
+### 原理
+
+客户端界面语言由配置文件 `Config/LeagueClientSettings.yaml` 中的 `locale` 字段决定。工具在客户端完全关闭后读写这个字段，流程是：
+
+1. 结束正在运行的客户端进程（避免配置在退出时被覆盖）
+2. 把原文件复制一份到备份目录
+3. 改写 `locale:` 的值为目标语言（如 `zh_CN`、`en_US`）
+4. 重启客户端
+
+**不替换任何 `pak` / `wad` 资源文件，不注入进程，不改动游戏本体。**
+
+### 特性
+
+- **五级路径自动探测**：配置文件里登记的安装位置、常见盘符的标准路径、注册表、磁盘根目录扫描、运行中进程的映像路径，依次尝试。安装目录不固定也能找到。
+- **改前备份，可一键还原**：备份文件保留在 `%LOCALAPPDATA%\PBELocaleTool\backup\`。
+- **只读保护**：写入后可选把配置文件设为只读，防止客户端启动时把语言改回去。
+- 界面实时显示目标文件路径与当前 `locale` 值。
+
+---
+
+## 二、PBE 卡更新修复
+
+### 它做什么
+
+当客户端卡在更新或登录阶段时，清理掉残留的进程与锁文件，然后重新拉起客户端并确认它真的起来了。
+
+### 背景：为什么会“卡更新”
+
+Riot 客户端启动时会在 `Config\lockfile` 上做互斥。如果上一次的进程没有干净退出（崩溃、被强杀、多个实例并存），会出现这种情况：
+
+- 新的启动器发现 lockfile 已被占用，于是把请求转交给那个“旧实例”就自己退出了；
+- 而旧实例处于僵死状态，既不推进更新也不响应界面；
+- 用户看到的就是“更新卡住”或“一直转圈”。
+
+启动器日志里的典型表现是 `Result: 100` 加 `Unhandled post run action: 100`，然后两秒内自己退出——看起来一切正常，实际上什么都没做。
+
+### 原理
+
+按顺序做四件事，每一步都可能失败，所以每步都有校验：
+
+1. **结束全部相关进程**，包括 `RiotClientServices`、`Riot Client`（Electron 各子进程）、`LeagueClient`、`LeagueClientUx`、`LeagueClientUxRender`、`RiotClientCrashHandler`、`RiotClientFoundation`、`League of Legends`。三轮循环：先发关闭窗口消息，再强制结束，最后复查到进程数归零。**不杀干净就清不掉锁文件，因为句柄还被占着。**
+2. **清理锁文件**：`Config\lockfile`、`lockfile_`、`lockfile.bak`，以及 PBE 游戏目录下的 lockfile。失败重试六次，删除前先备份。
+3. **重新启动客户端**：`RiotClientServices.exe --launch-product=league_of_legends --launch-patchline=pbe`。
+4. **等待真正就绪**：轮询 lockfile 是否被重建、`LeagueClientUx` 是否出现，最长等 180 秒。**不就绪就如实报失败，不会假装成功。**
+
+最后解析 LCU 端口做一次核验，并统计修复后的服务实例数——如果还有多个实例并存，会明确告诉你建议重启电脑。
+
+### 特性
+
+- **强制单实例**：工具自身用全局互斥量防止重复启动。
+- **五级路径自动探测**，配合“指定路径…”手动兜底。
+- **全程日志**：写入 `%LOCALAPPDATA%\PBEFixer\logs\`，出问题可以直接看。
+- **可选深度修复**（默认关闭）：`netsh winsock reset` + `ipconfig /flushdns`。仅在确认是网络栈问题时才需要，勾选后需重启系统才完全生效。
+- 界面顶部实时显示进程数和实例数，多实例并存会标红提示。
+
+---
+
+## 系统要求
+
+- Windows 10 / 11，64 位
+- .NET Framework 4.8（Windows 10 1903 及以上、Windows 11 均自带，无需单独安装）
+- 修改 `Program Files` 下的文件需要管理员权限（程序已内置提权清单，双击时点“是”即可）
+
+## 构建
+
+仓库里只有源码，不含编译产物。编译需要 .NET Framework 自带的 `csc.exe`（所有 Windows 机器都有）。
+
+### 一键构建
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build.ps1
+```
+
+产物输出到 `dist\` 目录。
+
+### 手动构建
+
+```powershell
+$csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+
+# 语言切换器
+& $csc /target:winexe /platform:anycpu /optimize+ `
+  /win32manifest:src\LocaleSwitcher\app.manifest `
+  /out:dist\PBE语言切换器.exe `
+  /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
+  src\LocaleSwitcher\PbeLocaleTool.cs src\LocaleSwitcher\PathDetector.cs
+
+# 卡更新修复
+& $csc /target:winexe /platform:anycpu /optimize+ `
+  /win32manifest:src\UpdateFixer\app.manifest `
+  /out:dist\PBE卡更新修复.exe `
+  /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
+  src\UpdateFixer\PbeFixer.cs
+```
+
+> 图标不入库（避免仓库体积膨胀）。需要图标就把 `icon.ico` 放进对应源码目录，编译时加 `/win32icon:<路径>`；`build.ps1` 会自动检测，没有则使用默认图标。
+
+> Framework 自带的编译器只支持到 C# 5，源码刻意没有使用新版语法特性（如字符串插值、`out var`、模式匹配），以保证用系统自带编译器就能编过。
+
+## 目录结构
+
+```
+.
+├── src/
+│   ├── LocaleSwitcher/        # 语言切换器
+│   │   ├── PbeLocaleTool.cs   # 主程序（UI + 语言读写逻辑）
+│   │   ├── PathDetector.cs    # 五级路径探测模块
+│   │   └── app.manifest       # 提权清单
+│   └── UpdateFixer/           # 卡更新修复
+│       ├── PbeFixer.cs        # 主程序（进程管理 + 锁清理 + 就绪校验）
+│       └── app.manifest
+├── build.ps1
+├── LICENSE
+└── README.md
+```
+
+## 常见问题
+
+**Q：会不会修改游戏文件，导致被封号？**
+两个工具都不替换游戏资源文件、不注入进程、不改内存。语言切换器只改客户端自己的配置文件，修复工具只做进程管理和删除锁文件。但客户端配置的非官方修改本身可能被服务条款限制，具体请自行判断。
+
+**Q：修复后还是卡怎么办？**
+先看日志目录里的记录，确认进程是否真的全部结束。如果 `RiotClientServices` 始终残留，用任务管理器手动结束后再跑一次，或者重启电脑。
+
+**Q：改完语言又变回去了？**
+客户端退出时可能重写配置。勾选“设为只读”选项，或者确认修改时客户端已经完全关闭。
+
+---
+
+## 免责声明
+
+本项目按“现状”提供，不附带任何明示或暗示的担保。
+
+1. 本项目与 Riot Games、腾讯及其他任何公司均无关联，未获其授权或认可。
+2. 工具只操作本机文件与进程，不修改游戏资源、不绕过任何安全机制、不提供任何游戏内优势。
+3. 修改客户端配置文件、结束客户端进程等操作**可能被视为对客户端的不当修改**，是否违反你所适用的游戏服务条款需自行判断。
+4. 使用本工具产生的一切后果（包括但不限于客户端异常、配置丢失、账号处罚）由使用者自行承担。
+5. 运行前建议先备份重要配置，或至少确认你知道怎么用备份还原。
+
+如果你不接受以上任何一条，请勿使用。
+
+## 许可证
+
+[MIT License](LICENSE)

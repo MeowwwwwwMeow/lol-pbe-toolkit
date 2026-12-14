@@ -1,0 +1,19 @@
+# 编译产物
+dist/
+*.exe
+*.pdb
+*.obj
+*.ilk
+
+# 图标为本地资源，不入库（编译时自动跳过）
+*.ico
+
+# IDE
+.vs/
+.vscode/
+*.user
+*.suo
+
+# 系统文件
+Thumbs.db
+desktop.ini
