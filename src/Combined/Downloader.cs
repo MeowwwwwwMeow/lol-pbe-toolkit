@@ -325,10 +325,11 @@ namespace PbeToolkit
                 List<string> ok = new List<string>();
                 foreach (string u in InstallerUrls)
                 {
-                    bool alive = Probe(u);
-                    if (alive) ok.Add(u);
-                    if (alive) BeginInvoke((Action)(() => Append("可用：" + HostOf(u), C_OK)));
-                    else BeginInvoke((Action)(() => Append("不可用：" + HostOf(u), C_WARN)));
+                    string cand = u;
+                    bool alive = Probe(cand);
+                    if (alive) ok.Add(cand);
+                    if (alive) BeginInvoke((Action)(() => Append("可用：" + HostOf(cand), C_OK)));
+                    else BeginInvoke((Action)(() => Append("不可用：" + HostOf(cand), C_WARN)));
                 }
                 e.Result = ok;
             };
@@ -347,7 +348,7 @@ namespace PbeToolkit
                     resolvedUrl = null;
                     lblSource.Text = "源：全部候选不可达";
                     lblSource.ForeColor = C_ERR;
-                    Append("所有候选都不可达。可能是网络/加速器/防火墙拦了 Riot 的 CDN，先关掉代理再试。", C_ERR);
+                    Append("所有候选都不可达。可能是网络、防火墙或代理拦了 Riot 的 CDN，先关掉代理再试。", C_ERR);
                 }
             };
             w.RunWorkerAsync();
@@ -529,7 +530,7 @@ namespace PbeToolkit
                 if (File.Exists(installs))
                 {
                     string txt = File.ReadAllText(installs);
-                    Match m = Regex.Match(txt, @"\"([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)\"");
+                    Match m = Regex.Match(txt, "\"([0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+)\"");
                     if (m.Success) return m.Groups[1].Value;
                 }
             }
