@@ -111,12 +111,17 @@ namespace PbeToolkit
         static readonly Color C_WARN = Color.FromArgb(0xF5, 0xA6, 0x23);
         static readonly Color C_ERR = Color.FromArgb(0xF0, 0x5B, 0x5B);
 
-        // deploy 目录始终指向当前发布版，所以每次拿到的都是最新安装器
+        // 直链取自官网下载页（pbe-download / download）当前公布的地址，
+        // 路径里的 current 由 Riot 自己维护，指向当前发布版。
+        // 万一 Riot 改了地址，Probe 还会回头去官网页面重新解析一次。
         static readonly string[] Urls = new string[]
         {
-            "https://riotgamespatcher-a.akamaihd.net/releases/pbe/installer/deploy/League%20of%20Legends%20installer%20PBE.exe",
-            "https://riotgamespatcher-a.akamaihd.net/releases/live/installer/deploy/League%20of%20Legends%20installer%20NA.exe"
+            "https://lol.secure.dyn.riotcdn.net/channels/public/x/installer/current/pbe.pbe.exe",
+            "https://lol.secure.dyn.riotcdn.net/channels/public/x/installer/current/live.na.exe"
         };
+
+        const string PagePbe = "https://www.leagueoflegends.com/en-us/pbe-download/";
+        const string PageLive = "https://www.leagueoflegends.com/en-us/download/";
 
         TextBox txtDir, txtArgs;
         PbeLocaleTool.RoundButton btnBrowse, btnOpen, btnProbe, btnDownload, btnCancel, btnInstall, btnCheck, btnUpdate;
@@ -308,6 +313,7 @@ namespace PbeToolkit
             advHost = new Form();
             advHost.Text = "高级设置 · 下载更新";
             advHost.ClientSize = new Size(620, 130);
+            advHost.Load += (s, e) => PbeUi.Scale.Apply(advHost, 620, 130);
             advHost.BackColor = C_BG;
             advHost.ForeColor = C_TEXT;
             advHost.Font = new Font("Microsoft YaHei UI", 9f);
@@ -456,6 +462,19 @@ namespace PbeToolkit
                     }
                     else detail += label + " 不可用（" + why + "）；";
                 }
+
+                // 直链失效时，回头去官网下载页现解析一次：Riot 换 CDN 或改路径时不用等新版程序
+                if (pick == null)
+                {
+                    string found = ResolveFromPage(PagePbe, "pbe");
+                    if (found != null)
+                    {
+                        string why2 = ProbeUrl(found);
+                        if (why2 == null) { pick = found; detail += "已从官网页面重新解析到 PBE 直链；"; }
+                        else detail += "官网页面解析到的地址不可用（" + why2 + "）；";
+                    }
+                    else detail += "官网页面里没解析到 PBE 安装器；";
+                }
                 UI(() =>
                 {
                     busy = false;
@@ -516,6 +535,33 @@ namespace PbeToolkit
                 return headReason + " / " + ex.Message;
             }
             return headReason ?? "状态码异常";
+        }
+
+        // 从官网下载页现抓安装器直链。页面是静态的，链接直接写在 HTML 里，
+        // 只认 .exe 且路径里带关键字的那个，避免把 zip 或别的产品链接捡进来。
+        static string ResolveFromPage(string page, string keyword)
+        {
+            try
+            {
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(page);
+                req.Timeout = 8000;
+                req.ReadWriteTimeout = 8000;
+                req.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+                string html;
+                using (HttpWebResponse res = (HttpWebResponse)req.GetResponse())
+                using (System.IO.StreamReader sr = new System.IO.StreamReader(res.GetResponseStream(), System.Text.Encoding.UTF8))
+                    html = sr.ReadToEnd();
+
+                System.Text.RegularExpressions.MatchCollection ms =
+                    System.Text.RegularExpressions.Regex.Matches(html, @"https?://[^""'\s<>]+\.exe[^""'\s<>]*");
+                foreach (System.Text.RegularExpressions.Match m in ms)
+                {
+                    string u = m.Value;
+                    if (u.IndexOf(keyword, StringComparison.OrdinalIgnoreCase) >= 0) return u;
+                }
+            }
+            catch { }
+            return null;
         }
 
         static string Describe(WebException we)

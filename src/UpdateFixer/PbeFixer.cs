@@ -49,6 +49,7 @@ namespace PbeFix
                     }
                     catch { }
                 };
+                PbeUi.Scale.Init();
                 Application.Run(new MainForm());
             }
         }
@@ -1094,6 +1095,8 @@ namespace PbeFix
         {
             Text = title;
             ClientSize = new Size(640, 400);
+            // 日志窗是独立顶层窗口，跟着系统 DPI 一起缩放
+            Load += (s, e) => PbeUi.Scale.Apply(this, 640, 400);
             BackColor = Color.FromArgb(0x0E, 0x11, 0x16);
             ForeColor = Color.FromArgb(0xE8, 0xEA, 0xF0);
             FormBorderStyle = FormBorderStyle.FixedToolWindow;
@@ -1362,8 +1365,8 @@ namespace PbeFix
 
             lvProcs = new ListView
             {
-                Location = new Point(14, 30),
-                Size = new Size(472, 80),
+                Location = new Point(14, 50),
+                Size = new Size(472, 62),
                 View = View.Details,
                 FullRowSelect = true,
                 GridLines = false,
@@ -1372,16 +1375,44 @@ namespace PbeFix
                 BackColor = Color.FromArgb(0x0B, 0x0D, 0x12),
                 ForeColor = C_TEXT,
                 Font = new Font("Consolas", 9F),
-                HeaderStyle = ColumnHeaderStyle.Nonclickable
+                // 系统自带的表头在暗色界面里会把「列宽以外的空白」画成一条白块，
+                // 缩放后更明显，所以表头自己画，ListView 只要数据区
+                HeaderStyle = ColumnHeaderStyle.None
             };
             lvProcs.Columns.Add("进程", 150);
             lvProcs.Columns.Add("PID", 56);
-            lvProcs.Columns.Add("路径", 262);
+            // 列宽合计必须正好等于控件宽度，否则右侧会多出一条空白
+            lvProcs.Columns.Add("路径", 266);
             lvProcs.OwnerDraw = true;
             lvProcs.DrawColumnHeader += LvDrawHeader;
             lvProcs.DrawItem += (s, e) => { };
             lvProcs.DrawSubItem += LvDrawSubItem;
             cardProc.Controls.Add(lvProcs);
+
+            var procHead = new Panel();
+            procHead.Bounds = new Rectangle(14, 30, 472, 20);
+            procHead.BackColor = lvProcs.BackColor;
+            procHead.Paint += (s, e) =>
+            {
+                using (Pen pen = new Pen(C_BORDER))
+                    e.Graphics.DrawLine(pen, 0, procHead.Height - 1, procHead.Width, procHead.Height - 1);
+            };
+            cardProc.Controls.Add(procHead);
+            string[] heads = { "进程", "PID", "路径" };
+            int[] hx = { 2, 152, 208 };
+            int[] hw = { 148, 54, 262 };
+            for (int i = 0; i < heads.Length; i++)
+            {
+                Label h = new Label();
+                h.Text = heads[i];
+                h.AutoSize = false;
+                h.TextAlign = ContentAlignment.MiddleLeft;
+                h.Bounds = new Rectangle(hx[i], 1, hw[i], 17);
+                h.BackColor = lvProcs.BackColor;
+                h.ForeColor = C_SUB;
+                h.Font = new Font("Consolas", 8.5F);
+                procHead.Controls.Add(h);
+            }
 
             lblEmpty = new Label();
             lblEmpty.Text = "当前没有 Riot Client / PBE 相关进程在运行";
@@ -1389,7 +1420,7 @@ namespace PbeFix
             lblEmpty.Font = new Font("Microsoft YaHei UI", 9F);
             lblEmpty.TextAlign = ContentAlignment.MiddleCenter;
             lblEmpty.BackColor = lvProcs.BackColor;
-            lblEmpty.Bounds = new Rectangle(lvProcs.Left, lvProcs.Top + 26, lvProcs.Width, lvProcs.Height - 26);
+            lblEmpty.Bounds = new Rectangle(lvProcs.Left, lvProcs.Top + 20, lvProcs.Width, lvProcs.Height - 20);
             lblEmpty.Visible = false;
             cardProc.Controls.Add(lblEmpty);
 
@@ -1428,6 +1459,9 @@ namespace PbeFix
             rtbLog = fixLog.Log;
 
             AppendLog(DateTime.Now, LogLevel.Info, "就绪。主界面点「一键修复更新卡死」开始。日志目录: " + (log.LogFile ?? "不可用"));
+
+            // 独立运行时自己负责 DPI/小屏缩放；被外壳嵌入时由外壳统一缩放
+            Load += (s, e) => { if (!embedded) PbeUi.Scale.Apply(this, 900, 260); };
         }
 
         void BuildContentHost()
@@ -1473,6 +1507,7 @@ namespace PbeFix
             advHost = new Form();
             advHost.Text = "高级设置 · 卡更新修复";
             advHost.ClientSize = new Size(420, 190);
+            advHost.Load += (s, e) => PbeUi.Scale.Apply(advHost, 420, 190);
             advHost.BackColor = C_BG;
             advHost.ForeColor = C_TEXT;
             advHost.Font = new Font("Microsoft YaHei UI", 9F);

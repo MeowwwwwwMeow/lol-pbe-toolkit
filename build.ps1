@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Build the two LoL PBE Toolkit tools.
 
@@ -227,6 +227,10 @@ function Build-Tool {
     if (Test-Path -LiteralPath $aiSrc) { $cscArgs += $aiSrc }
     $verSrc2 = Join-Path $OutDir '_ver.cs'
     if (Test-Path -LiteralPath $verSrc2) { $cscArgs += $verSrc2 }
+
+    # 所有目标共用的 UI 缩放（高 DPI / 小屏时按比例收放，100% 时完全不生效）
+    $uiScaleSrc = Join-Path $PSScriptRoot 'src\UiScale.cs'
+    if (Test-Path -LiteralPath $uiScaleSrc) { $cscArgs += $uiScaleSrc }
 
     foreach ($s in $Sources) {
         $path = Join-Path $SrcDir $s

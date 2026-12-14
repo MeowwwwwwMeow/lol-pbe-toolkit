@@ -126,6 +126,9 @@ namespace PbeLocaleTool
             Log.DetectUrls = false;
             Log.ScrollBars = RichTextBoxScrollBars.Vertical;
             Controls.Add(Log);
+
+            // 日志窗是独立顶层窗口，跟着系统 DPI 一起缩放
+            Load += (s, e) => PbeUi.Scale.Apply(this, 640, 400);
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
@@ -396,6 +399,9 @@ namespace PbeLocaleTool
             KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) Close(); };
 
             Shown += (s, e) => { Refresh_(); Append("程序已启动。纯本地操作，不联网、不驻留、不写注册表。", P.Ok); };
+
+            // 独立运行时自己负责 DPI/小屏缩放；被外壳嵌入时由外壳统一缩放，别再动尺寸
+            Load += (s, e) => { if (!embedded) PbeUi.Scale.Apply(this, 900, 288); };
         }
 
         protected override CreateParams CreateParams
@@ -747,6 +753,7 @@ namespace PbeLocaleTool
             advHost = new Form();
             advHost.Text = "高级设置 · 语言切换";
             advHost.ClientSize = new Size(440, 236);
+            advHost.Load += (s, e) => PbeUi.Scale.Apply(advHost, 440, 236);
             advHost.BackColor = P.Bg;
             advHost.ForeColor = P.Text;
             advHost.Font = new Font("Microsoft YaHei UI", 9f);
@@ -1305,6 +1312,7 @@ namespace PbeLocaleTool
 
             // 最高权限由内嵌 manifest 的 requireAdministrator 保证（双击即弹 UAC 提权），
             // 此处不再做运行时自提升，避免 UAC 被策略拦截时出现反复重启。
+            PbeUi.Scale.Init();
             Application.Run(new MainForm());
         }
     }

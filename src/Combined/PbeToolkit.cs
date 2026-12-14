@@ -33,6 +33,7 @@ namespace PbeToolkit
             };
 
             // 最高权限由内嵌 manifest 的 requireAdministrator 保证，双击即弹 UAC 提权。
+            PbeUi.Scale.Init();   // 先算缩放系数：100% 时恒为 1，后面所有缩放调用都是空操作
             Application.Run(new ShellForm());
         }
     }
@@ -139,6 +140,9 @@ namespace PbeToolkit
             // 把主窗口交给日志总线：后台线程写日志时统一切回这个窗口线程，
             // 避免在没显示过日志窗口时把 RichTextBox 的句柄建到工作线程上。
             LogHub.Attach(this);
+
+            // 布局全部挂好之后再整体缩放：高 DPI 放大、小屏按可用高度压下来，100% 时不动
+            Load += (s, e) => PbeUi.Scale.Apply(this, 900, BarH + RowLangH + RowFixH + RowDownH);
             FormClosing += (s, e) =>
             {
                 if (shuttingDown) return;
@@ -257,6 +261,13 @@ namespace PbeToolkit
             c3.Controls.Add(tip);
             if (dl != null) dl.MountAdvanced(c3);
 #endif
+
+            // 高级窗是独立顶层窗口，不会跟着外壳一起缩放，这里自己来一次
+            int advH = 330;
+#if WITH_DOWNLOADER
+            advH = 452;
+#endif
+            Load += (s, e) => PbeUi.Scale.Apply(this, 600, advH);
         }
 
         Panel Card(int x, int y, int w, int h)
