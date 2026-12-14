@@ -1,10 +1,15 @@
 <#
 .SYNOPSIS
-    一键编译 LoL PBE Toolkit 的两个工具。
+    Build the two LoL PBE Toolkit tools.
 
 .DESCRIPTION
-    使用 .NET Framework 自带的 csc.exe 编译，无需安装 Visual Studio 或 .NET SDK。
-    产物输出到 dist\ 目录。图标文件 icon.ico 若不存在会自动跳过（使用默认图标）。
+    Uses the csc.exe bundled with .NET Framework, so no Visual Studio or .NET SDK is required.
+    Output goes to dist\. icon.ico is optional; a default icon is used when it is absent.
+
+.NOTES
+    This script is intentionally pure ASCII. Windows PowerShell 5.1 reads a BOM-less
+    script using the system ANSI code page, which would corrupt any non-ASCII literal.
+    The Chinese output file names are therefore assembled from code points.
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\build.ps1
@@ -16,14 +21,17 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-# param 默认值阶段 $PSScriptRoot 还不可用，这里补默认输出目录
 if ([string]::IsNullOrEmpty($OutDir)) {
     $OutDir = Join-Path $PSScriptRoot 'dist'
 }
 
+# "PBE" + <language switcher> + ".exe"  /  "PBE" + <update fixer> + ".exe"
+$nameLocale = 'PBE' + [char]0x8BED + [char]0x8A00 + [char]0x5207 + [char]0x6362 + [char]0x5668 + '.exe'
+$nameFixer  = 'PBE' + [char]0x5361 + [char]0x66F4 + [char]0x65B0 + [char]0x4FEE + [char]0x590D + '.exe'
+
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path -LiteralPath $csc)) {
-    throw "找不到 csc.exe：$csc （需要 .NET Framework 4.x）"
+    throw "csc.exe not found: $csc (requires .NET Framework 4.x)"
 }
 
 if (-not (Test-Path -LiteralPath $OutDir)) {
@@ -52,7 +60,7 @@ function Build-Tool {
         [string[]]$Sources
     )
 
-    Write-Host "==> 编译 $DisplayName" -ForegroundColor Cyan
+    Write-Host "==> Building $DisplayName" -ForegroundColor Cyan
 
     $cscArgs = @()
     $cscArgs += $common
@@ -61,7 +69,7 @@ function Build-Tool {
     if (Test-Path -LiteralPath $icon) {
         $cscArgs += "/win32icon:$icon"
     } else {
-        Write-Host "    未找到 icon.ico，使用默认图标" -ForegroundColor DarkYellow
+        Write-Host "    icon.ico not found, using the default icon" -ForegroundColor DarkYellow
     }
 
     $manifest = Join-Path $SrcDir 'app.manifest'
@@ -75,28 +83,28 @@ function Build-Tool {
 
     foreach ($s in $Sources) {
         $path = Join-Path $SrcDir $s
-        if (-not (Test-Path -LiteralPath $path)) { throw "源文件缺失：$path" }
+        if (-not (Test-Path -LiteralPath $path)) { throw "Missing source file: $path" }
         $cscArgs += $path
     }
 
     & $csc $cscArgs
     if ($LASTEXITCODE -ne 0) {
-        throw "编译 $DisplayName 失败，csc 退出码 $LASTEXITCODE"
+        throw "$DisplayName build failed, csc exit code $LASTEXITCODE"
     }
 
     $kb = [math]::Round((Get-Item -LiteralPath $target).Length / 1KB, 1)
-    Write-Host "    完成：$target（$kb KB）" -ForegroundColor Green
+    Write-Host "    done: $target ($kb KB)" -ForegroundColor Green
 }
 
-Build-Tool -DisplayName 'PBE 语言切换器' `
+Build-Tool -DisplayName 'PBE Locale Switcher' `
     -SrcDir (Join-Path $PSScriptRoot 'src\LocaleSwitcher') `
-    -OutName 'PBE语言切换器.exe' `
+    -OutName $nameLocale `
     -Sources @('PbeLocaleTool.cs', 'PathDetector.cs')
 
-Build-Tool -DisplayName 'PBE 卡更新修复' `
+Build-Tool -DisplayName 'PBE Update Fixer' `
     -SrcDir (Join-Path $PSScriptRoot 'src\UpdateFixer') `
-    -OutName 'PBE卡更新修复.exe' `
+    -OutName $nameFixer `
     -Sources @('PbeFixer.cs')
 
 Write-Host ""
-Write-Host "全部完成，产物位于：$OutDir" -ForegroundColor Cyan
+Write-Host "All done. Output directory: $OutDir" -ForegroundColor Cyan
