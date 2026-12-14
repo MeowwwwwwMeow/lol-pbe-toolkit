@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-    Build the two LoL PBE Toolkit tools.
+    Build the LoL PBE Toolkit binaries: two v1 standalone tools, the v2 combined shell,
+    and the v3 combined shell with the downloader tab.
 
 .DESCRIPTION
     Uses the csc.exe bundled with .NET Framework, so no Visual Studio or .NET SDK is required.
@@ -9,7 +10,7 @@
     painted on it, then wrapping the bitmaps into a multi-size .ico. The repository therefore
     carries no binary icon file and the icon stays reproducible from source.
 
-    Output goes to dist\.
+    Output goes to dist\, together with ASCII-named copies for GitHub release assets.
 
 .NOTES
     This script is intentionally pure ASCII. Windows PowerShell 5.1 reads a BOM-less
@@ -33,6 +34,8 @@ if ([string]::IsNullOrEmpty($OutDir)) {
 # "PBE" + <language switcher> + ".exe"  /  "PBE" + <update fixer> + ".exe"
 $nameLocale = 'PBE' + [char]0x8BED + [char]0x8A00 + [char]0x5207 + [char]0x6362 + [char]0x5668 + '.exe'
 $nameFixer  = 'PBE' + [char]0x5361 + [char]0x66F4 + [char]0x65B0 + [char]0x4FEE + [char]0x590D + '.exe'
+$nameTools  = 'PBE' + [char]0x5DE5 + [char]0x5177 + [char]0x7BB1 + '.exe'
+$nameToolsV3 = 'PBE' + [char]0x5DE5 + [char]0x5177 + [char]0x7BB1 + 'Pro.exe'
 
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path -LiteralPath $csc)) {
@@ -179,7 +182,10 @@ function Build-Tool {
         [string]$DisplayName,
         [string]$SrcDir,
         [string]$OutName,
-        [string[]]$Sources
+        [string[]]$Sources,
+        [string[]]$ExtraSources,
+        [string]$MainClass,
+        [string[]]$Defines
     )
 
     Write-Host "==> Building $DisplayName" -ForegroundColor Cyan
@@ -206,6 +212,21 @@ function Build-Tool {
         $cscArgs += $path
     }
 
+    if ($ExtraSources) {
+        foreach ($extra in $ExtraSources) {
+            if (-not (Test-Path -LiteralPath $extra)) { throw "Missing source file: $extra" }
+            $cscArgs += $extra
+        }
+    }
+
+    if ($MainClass) {
+        $cscArgs += "/main:$MainClass"
+    }
+
+    if ($Defines) {
+        $cscArgs += ('/define:' + ($Defines -join ';'))
+    }
+
     & $csc $cscArgs
     if ($LASTEXITCODE -ne 0) {
         throw "$DisplayName build failed, csc exit code $LASTEXITCODE"
@@ -224,6 +245,52 @@ Build-Tool -DisplayName 'PBE Update Fixer' `
     -SrcDir (Join-Path $PSScriptRoot 'src\UpdateFixer') `
     -OutName $nameFixer `
     -Sources @('PbeFixer.cs')
+
+# Combined build: one exe carrying both tools behind two tabs.
+# The two standalone modules are compiled in unchanged, /main picks this shell.
+$localeSrc = Join-Path $PSScriptRoot 'src\LocaleSwitcher'
+$fixSrc = Join-Path $PSScriptRoot 'src\UpdateFixer'
+
+Build-Tool -DisplayName 'PBE Toolkit (combined)' `
+    -SrcDir (Join-Path $PSScriptRoot 'src\Combined') `
+    -OutName $nameTools `
+    -Sources @('PbeToolkit.cs') `
+    -ExtraSources @(
+        (Join-Path $localeSrc 'PbeLocaleTool.cs'),
+        (Join-Path $localeSrc 'PathDetector.cs'),
+        (Join-Path $fixSrc 'PbeFixer.cs')
+    ) `
+    -MainClass 'PbeToolkit.Program'
+
+# v3: same shell plus the downloader tab, compiled from the extra Downloader.cs
+Build-Tool -DisplayName 'PBE Toolkit Pro (combined + downloader)' `
+    -SrcDir (Join-Path $PSScriptRoot 'src\Combined') `
+    -OutName $nameToolsV3 `
+    -Sources @('PbeToolkit.cs', 'Downloader.cs') `
+    -ExtraSources @(
+        (Join-Path $localeSrc 'PbeLocaleTool.cs'),
+        (Join-Path $localeSrc 'PathDetector.cs'),
+        (Join-Path $fixSrc 'PbeFixer.cs')
+    ) `
+    -MainClass 'PbeToolkit.Program' `
+    -Defines @('WITH_DOWNLOADER')
+
+# Release assets are uploaded by CI, and GitHub rewrites non-ASCII asset names,
+# so keep an ASCII-named copy of every binary next to the localized one.
+$assetMap = @(
+    @($nameLocale,  'PBE-Locale-Switcher-v1.exe'),
+    @($nameFixer,   'PBE-Update-Fixer-v1.exe'),
+    @($nameTools,   'PBE-Toolkit-v2.exe'),
+    @($nameToolsV3, 'PBE-Toolkit-v3.exe')
+)
+
+foreach ($pair in $assetMap) {
+    $src = Join-Path $OutDir $pair[0]
+    if (Test-Path -LiteralPath $src) {
+        Copy-Item -LiteralPath $src -Destination (Join-Path $OutDir $pair[1]) -Force
+    }
+}
+Write-Host "ASCII-named copies written for release assets." -ForegroundColor DarkGray
 
 Write-Host ""
 Write-Host "All done. Output directory: $OutDir" -ForegroundColor Cyan
