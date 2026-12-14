@@ -55,24 +55,35 @@ jobs:
           "=== publish ===" | Add-Content -LiteralPath $log
           $v = (Get-Content -LiteralPath 'VERSION' -Raw).Trim()
           $tag = "v$v"
-          "tag: $tag" | Add-Content -LiteralPath $log
+          $major = 0
+          [void][int]::TryParse(($v -split '\.')[0], [ref]$major)
+          "tag: $tag (major $major)" | Add-Content -LiteralPath $log
 
-          $notes = "单文件免安装版本，内置管理员提权清单，双击即运行。`n`n" +
-                   "- **PBE 语言切换器** — 通过客户端自身配置切换界面语言，改前自动备份，可一键还原`n" +
-                   "- **PBE 卡更新修复** — 清理残留进程与 lockfile，重启客户端并确认真正就绪`n`n" +
-                   "下载后解压，压缩包内即为两个带图标的 exe。系统要求：Windows 10/11 64 位，自带 .NET Framework 4.8。`n`n" +
-                   "这些二进制由本仓库源码编译产出。"
+          $notes = "Windows 单文件工具，内置管理员提权清单，双击即运行。`n`n" +
+                   "**三个版本并存，按需选一个**：`n`n" +
+                   "| 版本 | 文件 | 内容 |`n" +
+                   "|---|---|---|`n" +
+                   "| v1 | ``PBE-Locale-Switcher-v1.exe`` / ``PBE-Update-Fixer-v1.exe`` | 两个独立单文件，各自只干一件事 |`n" +
+                   "| v2 | ``PBE-Toolkit-v2.exe`` | 合并版，一个程序两个页签：语言切换 + 卡更新修复 |`n" +
+                   "| v3 | ``PBE-Toolkit-v3.exe`` | 合并版再加下载器页：选定目录、取官方安装器、拉官方客户端做增量更新 |`n`n" +
+                   "内置图标由构建脚本用 GDI+ 现画（蓝底方牌 + PBE），不依赖任何图片文件。`n`n" +
+                   "系统要求：Windows 10/11 64 位，自带 .NET Framework 4.8。二进制由本仓库源码在 GitHub Actions 上编译产出。"
 
-          $exes = @(Get-ChildItem dist\*.exe)
-          if ($exes.Count -eq 0) {
-            "ERROR: no exe produced" | Add-Content -LiteralPath $log
+          $targets = New-Object System.Collections.ArrayList
+          [void]$targets.Add('dist\PBE-Locale-Switcher-v1.exe')
+          [void]$targets.Add('dist\PBE-Update-Fixer-v1.exe')
+          if ($major -ge 2) { [void]$targets.Add('dist\PBE-Toolkit-v2.exe') }
+          if ($major -ge 3) { [void]$targets.Add('dist\PBE-Toolkit-v3.exe') }
+
+          $upload = @()
+          foreach ($t in $targets) {
+            if (Test-Path -LiteralPath $t) { $upload += (Resolve-Path -LiteralPath $t).Path }
+            else { "missing build output: $t" | Add-Content -LiteralPath $log }
+          }
+          if ($upload.Count -eq 0) {
+            "ERROR: no binaries to upload" | Add-Content -LiteralPath $log
             exit 1
           }
-
-          $zipName = "lol-pbe-toolkit-$tag.zip"
-          $zipPath = Join-Path (Resolve-Path dist).Path $zipName
-          Compress-Archive -Path $exes.FullName -DestinationPath $zipPath -Force
-          "zip: $zipName $((Get-Item -LiteralPath $zipPath).Length) bytes" | Add-Content -LiteralPath $log
 
           gh release view $tag 2>$null | Out-Null
           if ($LASTEXITCODE -eq 0) {
@@ -81,11 +92,26 @@ jobs:
             Start-Sleep -Seconds 4
           }
 
-          gh release create $tag --title $tag --notes $notes $zipPath *>&1 | Tee-Object -FilePath $log -Append
+          gh release create $tag --title $tag --notes $notes *>&1 | Tee-Object -FilePath $log -Append
           if ($LASTEXITCODE -ne 0) {
             "ERROR: gh release create exited $LASTEXITCODE" | Add-Content -LiteralPath $log
             exit 1
           }
+          Start-Sleep -Seconds 6
+
+          $failed = $false
+          foreach ($f in $upload) {
+            $name = Split-Path -Leaf $f
+            $done = $false
+            for ($i = 1; $i -le 4; $i++) {
+              "upload attempt $i for $name" | Add-Content -LiteralPath $log
+              gh release upload $tag $f --clobber *>&1 | Tee-Object -FilePath $log -Append
+              if ($LASTEXITCODE -eq 0) { $done = $true; break }
+              Start-Sleep -Seconds 8
+            }
+            if (-not $done) { "ERROR: failed to upload $name" | Add-Content -LiteralPath $log; $failed = $true }
+          }
+          if ($failed) { exit 1 }
 
           $assets = gh release view $tag --json assets --jq '.assets[] | "\(.name) \(.size)"' 2>&1
           "assets: $assets" | Add-Content -LiteralPath $log
