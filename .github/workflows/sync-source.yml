@@ -46,7 +46,7 @@ jobs:
           git config user.name "pbe-sync-bot"
           git config user.email "pbe-sync-bot@users.noreply.github.com"
           git add -A
-          git commit -m "chore: sync source tree for v3.1.0"
+          git commit -m "chore: sync source tree"
           if ($LASTEXITCODE -ne 0) { Write-Host "nothing to commit" }
           git push
 
@@ -55,15 +55,31 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $v = (Get-Content -LiteralPath VERSION -Raw).Trim()
-          $tag = "v$v"
-          $notes = "单文件免安装，内置管理员提权清单。**首次双击会弹出管理员权限请求，点“是”即可**，这是程序要写客户端配置、结束客户端进程的必要前提。`n`n" +
-                   "- **PBE 工具箱 / 工具箱 Pro** — 语言切换、卡更新修复、下载更新收在同一页，高级开关合成一个窗口，运行日志合成一个`n" +
-                   "- **PBE 语言切换器** — 独立版，只做语言切换`n" +
-                   "- **PBE 卡更新修复** — 独立版，只做卡更新修复`n`n" +
-                   "系统要求：Windows 10/11 64 位，自带 .NET Framework 4.8。程序未做代码签名，SmartScreen 提示“未知发布者”属正常现象。"
-          gh release view $tag *> $null
-          if ($LASTEXITCODE -eq 0) { gh release delete $tag --yes --cleanup-tag }
-          $files = Get-ChildItem dist\*.exe | ForEach-Object { $_.FullName }
-          if (-not $files) { throw "no exe produced" }
-          gh release create $tag --title "PBE Toolkit $tag" --notes $notes $files
+          $log = 'ci-log.txt'
+          "== publish start $(Get-Date -Format o)" | Out-File $log -Encoding utf8
+          try {
+            $v = (Get-Content -LiteralPath VERSION -Raw).Trim()
+            $tag = "v$v"
+            "version=$v tag=$tag repo=$env:GITHUB_REPOSITORY" | Out-File $log -Append -Encoding utf8
+            gh release view $tag --repo $env:GITHUB_REPOSITORY *>> $log
+            "view exit=$LASTEXITCODE" | Out-File $log -Append -Encoding utf8
+            if ($LASTEXITCODE -eq 0) {
+              gh release delete $tag --yes --cleanup-tag --repo $env:GITHUB_REPOSITORY *>> $log
+              "delete exit=$LASTEXITCODE" | Out-File $log -Append -Encoding utf8
+            }
+            $files = Get-ChildItem dist\*.exe | ForEach-Object { $_.FullName }
+            "file count=$($files.Count)" | Out-File $log -Append -Encoding utf8
+            $files | ForEach-Object { "  $_" } | Out-File $log -Append -Encoding utf8
+            $notes = "单文件免安装，内置管理员提权清单。**首次双击会弹出管理员权限请求，点是即可**，这是程序要写客户端配置、结束客户端进程的必要前提。`n`n" +
+                     "- **PBE 工具箱 / 工具箱 Pro** — 语言切换、卡更新修复、下载更新收在同一页`n" +
+                     "- **PBE 语言切换器** — 独立版，只做语言切换`n" +
+                     "- **PBE 卡更新修复** — 独立版，只做卡更新修复`n`n" +
+                     "系统要求：Windows 10/11 64 位，自带 .NET Framework 4.8。程序未做代码签名，SmartScreen 的未知发布者提示属正常。"
+            gh release create $tag --title "PBE Toolkit $tag" --notes $notes --repo $env:GITHUB_REPOSITORY $files *>> $log
+            "create exit=$LASTEXITCODE" | Out-File $log -Append -Encoding utf8
+          } catch {
+            "EXCEPTION: $($_.Exception.Message)" | Out-File $log -Append -Encoding utf8
+          }
+          git add -f ci-log.txt
+          git commit -m "ci: publish log" | Out-Null
+          git push
