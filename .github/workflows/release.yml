@@ -24,19 +24,8 @@ jobs:
         run: |
           $log = 'ci-log.txt'
           "=== diagnose ===" | Set-Content -LiteralPath $log
-          "OS: $([System.Environment]::OSVersion.VersionString)" | Add-Content -LiteralPath $log
-          "pwsh: $($PSVersionTable.PSVersion)" | Add-Content -LiteralPath $log
           "repo: $env:GITHUB_REPOSITORY" | Add-Content -LiteralPath $log
-          $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-          "csc exists: $(Test-Path -LiteralPath $csc)" | Add-Content -LiteralPath $log
-          try {
-            Add-Type -AssemblyName System.Drawing -ErrorAction Stop
-            "System.Drawing: OK" | Add-Content -LiteralPath $log
-          } catch {
-            "System.Drawing: FAILED $($_.Exception.Message)" | Add-Content -LiteralPath $log
-          }
-          $gh = Get-Command gh -ErrorAction SilentlyContinue
-          "gh: $($gh.Source)" | Add-Content -LiteralPath $log
+          "pwsh: $($PSVersionTable.PSVersion)" | Add-Content -LiteralPath $log
           "gh version: $(gh --version 2>&1 | Select-Object -First 1)" | Add-Content -LiteralPath $log
           Get-Content -LiteralPath $log
 
@@ -72,47 +61,33 @@ jobs:
           $notes = "单文件免安装版本，内置管理员提权清单，双击即运行。`n`n" +
                    "- **PBE 语言切换器** — 通过客户端自身配置切换界面语言，改前自动备份，可一键还原`n" +
                    "- **PBE 卡更新修复** — 清理残留进程与 lockfile，重启客户端并确认真正就绪`n`n" +
-                   "系统要求：Windows 10/11 64 位，自带 .NET Framework 4.8。`n`n" +
+                   "下载后解压，压缩包内即为两个带图标的 exe。系统要求：Windows 10/11 64 位，自带 .NET Framework 4.8。`n`n" +
                    "这些二进制由本仓库源码编译产出。"
 
-          gh release view $tag 2>$null | Out-Null
-          if ($LASTEXITCODE -eq 0) {
-            "removing existing release $tag" | Add-Content -LiteralPath $log
-            gh release delete $tag --yes --cleanup-tag *>&1 | Tee-Object -FilePath $log -Append
-            Start-Sleep -Seconds 4
+          foreach ($old in @('v1.0.0','v1.0.1','v1.0.2','v1.0.3','v1.0.4')) {
+            gh release delete $old --yes --cleanup-tag 2>$null | Out-Null
+            if ($LASTEXITCODE -eq 0) { "removed old release $old" | Add-Content -LiteralPath $log }
           }
+          Start-Sleep -Seconds 3
 
-          $files = @(Get-ChildItem dist\*.exe | ForEach-Object { $_.FullName })
-          if ($files.Count -eq 0) {
+          $exes = @(Get-ChildItem dist\*.exe)
+          if ($exes.Count -eq 0) {
             "ERROR: no exe produced" | Add-Content -LiteralPath $log
             exit 1
           }
 
-          gh release create $tag --title $tag --notes $notes *>&1 | Tee-Object -FilePath $log -Append
+          $zipName = "lol-pbe-toolkit-$tag.zip"
+          $zipPath = Join-Path (Resolve-Path dist).Path $zipName
+          Compress-Archive -Path $exes.FullName -DestinationPath $zipPath -Force
+          "zip: $zipName $((Get-Item -LiteralPath $zipPath).Length) bytes" | Add-Content -LiteralPath $log
+
+          gh release create $tag --title $tag --notes $notes $zipPath *>&1 | Tee-Object -FilePath $log -Append
           if ($LASTEXITCODE -ne 0) {
             "ERROR: gh release create exited $LASTEXITCODE" | Add-Content -LiteralPath $log
             exit 1
           }
-          "release created, waiting for it to settle" | Add-Content -LiteralPath $log
-          Start-Sleep -Seconds 6
 
-          gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" --jq '.id' *>&1 | Tee-Object -FilePath $log -Append
-
-          $failed = $false
-          foreach ($f in $files) {
-            $name = Split-Path -Leaf $f
-            $done = $false
-            for ($i = 1; $i -le 4; $i++) {
-              "upload attempt $i for $name" | Add-Content -LiteralPath $log
-              gh release upload $tag $f --clobber *>&1 | Tee-Object -FilePath $log -Append
-              if ($LASTEXITCODE -eq 0) { $done = $true; break }
-              Start-Sleep -Seconds 8
-            }
-            if (-not $done) { "ERROR: failed to upload $name" | Add-Content -LiteralPath $log; $failed = $true }
-          }
-          if ($failed) { exit 1 }
-
-          $assets = gh release view $tag --json assets --jq '.assets[].name' 2>&1
+          $assets = gh release view $tag --json assets --jq '.assets[] | "\(.name) \(.size)"' 2>&1
           "assets: $assets" | Add-Content -LiteralPath $log
           "published $tag" | Add-Content -LiteralPath $log
 
