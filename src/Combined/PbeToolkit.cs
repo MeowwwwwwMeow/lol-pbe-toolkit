@@ -1,9 +1,10 @@
-// PBE 工具箱 —— 合并版外壳
-// 把「语言切换」与「卡更新修复」两个功能合并进同一个单文件程序，用页签切换。
-// 两个功能模块各自保留原有的独立实现（PbeLocaleTool.MainForm / PbeFix.MainForm），
-// 本文件只负责承载它们，不复制、不改写它们的业务逻辑。
+﻿// PBE 工具箱 —— 单页外壳
+// 三块功能（语言切换 / 卡更新修复 / 下载更新）纵向排在同一页：顶部一条标题栏，
+// 下面依次是语言带、修复带、下载带；少用的开关集中进「高级设置」一页，日志合成一个窗口。
 using System;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace PbeToolkit
@@ -28,11 +29,24 @@ namespace PbeToolkit
         static readonly Color C_BG = Color.FromArgb(0x0E, 0x11, 0x16);
         static readonly Color C_CARD = Color.FromArgb(0x16, 0x1B, 0x23);
         static readonly Color C_CARD_HI = Color.FromArgb(0x1D, 0x24, 0x2E);
-        static readonly Color C_SUB = Color.FromArgb(0x8B, 0x8B, 0x9C);
+        static readonly Color C_LINE = Color.FromArgb(0x2A, 0x33, 0x40);
         static readonly Color C_TEXT = Color.FromArgb(0xE8, 0xEA, 0xF0);
-        static readonly Color C_ACCENT = Color.FromArgb(0x3B, 0x82, 0xF6);
+        static readonly Color C_SUB = Color.FromArgb(0x8B, 0x8B, 0x9C);
 
-        readonly TabControl tabs;
+        const int BarH = 52;
+        const int RowLangH = 240;
+        const int RowFixH = 192;
+        const int RowDownH = 190;
+
+        [DllImport("dwmapi.dll")]
+        static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
+        PbeLocaleTool.MainForm locale;
+        PbeFix.MainForm fixer;
+#if WITH_DOWNLOADER
+        DownloaderPanel downloader;
+#endif
+        AdvWindow adv;
         bool shuttingDown;
 
         public ShellForm()
@@ -40,123 +54,231 @@ namespace PbeToolkit
             Text = "PBE 工具箱";
             BackColor = C_BG;
             Font = new Font("Microsoft YaHei UI", 9f);
-            ClientSize = new Size(980, 800);
-            MinimumSize = new Size(840, 660);
+            ClientSize = new Size(900, BarH + RowLangH + RowFixH + RowDownH);
+            FormBorderStyle = FormBorderStyle.FixedSingle;
+            MaximizeBox = false;
+            AutoScaleMode = AutoScaleMode.None;
             StartPosition = FormStartPosition.CenterScreen;
             DoubleBuffered = true;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
             catch { }
 
-            tabs = new TabControl();
-            tabs.Dock = DockStyle.Fill;
-            tabs.Font = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold);
-            tabs.BackColor = C_CARD;
-            tabs.DrawMode = TabDrawMode.OwnerDrawFixed;
-            tabs.ItemSize = new Size(132, 38);
-            tabs.SizeMode = TabSizeMode.Fixed;
-            tabs.Padding = new Point(16, 6);
-            tabs.DrawItem += Tabs_DrawItem;
-            Controls.Add(tabs);
-
-            TabPage pageLocale = NewPage("语言切换");
-            TabPage pageFix = NewPage("卡更新修复");
-            tabs.TabPages.Add(pageLocale);
-            tabs.TabPages.Add(pageFix);
-
-#if WITH_DOWNLOADER
-            TabPage pageDownload = NewPage("下载更新");
-            tabs.TabPages.Add(pageDownload);
-#endif
-
-            Embed(new PbeLocaleTool.MainForm(), pageLocale);
-            Embed(new PbeFix.MainForm(), pageFix);
-
-#if WITH_DOWNLOADER
-            EmbedPanel(new DownloaderPanel(), pageDownload);
-#endif
-
-            // 允许用环境变量指定启动时停在哪一页，方便脚本截图/自检；不设则落在第一页
-            string startTab = Environment.GetEnvironmentVariable("PBE_START_TAB");
-            int index;
-            if (!string.IsNullOrEmpty(startTab) && int.TryParse(startTab, out index)
-                && index >= 0 && index < tabs.TabPages.Count)
+            Panel bar = new Panel();
+            bar.Bounds = new Rectangle(0, 0, 900, BarH);
+            bar.BackColor = C_CARD;
+            bar.Paint += (s, e) =>
             {
-                tabs.SelectedIndex = index;
-            }
+                using (Pen pen = new Pen(C_LINE))
+                    e.Graphics.DrawLine(pen, 0, BarH - 1, bar.Width, BarH - 1);
+            };
+            Controls.Add(bar);
 
+            Label title = new Label();
+            title.Text = "PBE 工具箱";
+            title.Font = new Font("Microsoft YaHei UI", 11f, FontStyle.Bold);
+            title.ForeColor = C_TEXT;
+            title.AutoSize = true;
+            title.BackColor = C_CARD;
+            title.Location = new Point(20, 14);
+            bar.Controls.Add(title);
+
+            Label sub = new Label();
+            sub.Text = "语言切换 · 卡更新修复 · 下载更新";
+            sub.Font = new Font("Microsoft YaHei UI", 8.5f);
+            sub.ForeColor = C_SUB;
+            sub.AutoSize = true;
+            sub.BackColor = C_CARD;
+            sub.Location = new Point(122, 18);
+            bar.Controls.Add(sub);
+
+            PbeLocaleTool.RoundButton advBtn = new PbeLocaleTool.RoundButton();
+            advBtn.Text = "高级设置";
+            advBtn.Bounds = new Rectangle(782, 11, 94, 30);
+            advBtn.Surface = C_CARD;
+            advBtn.Font = new Font("Microsoft YaHei UI", 9f);
+            advBtn.Click += (s, e) => ShowAdv();
+            bar.Controls.Add(advBtn);
+
+            PbeLocaleTool.RoundButton logBtn = new PbeLocaleTool.RoundButton();
+            logBtn.Text = "日志";
+            logBtn.Bounds = new Rectangle(704, 11, 70, 30);
+            logBtn.Surface = C_CARD;
+            logBtn.Font = new Font("Microsoft YaHei UI", 9f);
+            logBtn.Click += (s, e) => LogHub.ShowHost();
+            bar.Controls.Add(logBtn);
+
+            locale = new PbeLocaleTool.MainForm();
+            locale.SetEmbedded(true);
+            Attach(locale, 0, BarH, RowLangH);
+
+            fixer = new PbeFix.MainForm();
+            fixer.SetEmbedded(true);
+            Attach(fixer, 0, BarH + RowLangH, RowFixH);
+
+#if WITH_DOWNLOADER
+            downloader = new DownloaderPanel();
+            downloader.Location = new Point(0, BarH + RowLangH + RowFixH);
+            downloader.Size = new Size(900, RowDownH);
+            Controls.Add(downloader);
+#endif
+
+            LogHub.Init();
             FormClosing += (s, e) => { shuttingDown = true; };
         }
 
-        TabPage NewPage(string title)
+        void Attach(Form f, int x, int y, int h)
         {
-            TabPage page = new TabPage(title);
-            page.BackColor = C_BG;
-            page.Padding = new Padding(0);
-            // 窗口被拖小时页面可滚动，避免业务界面被裁掉
-            page.AutoScroll = true;
-            return page;
+            f.TopLevel = false;
+            f.FormBorderStyle = FormBorderStyle.None;
+            f.StartPosition = FormStartPosition.Manual;
+            f.MinimumSize = Size.Empty;
+            f.MaximumSize = Size.Empty;
+            f.Location = new Point(x, y);
+            f.ClientSize = new Size(900, h);
+            Controls.Add(f);
+            f.Show();
+            // 子窗体的关闭行为由外壳接管，别让 Esc 或误点把它销毁
+            f.FormClosing += (s, e) => { if (!shuttingDown) e.Cancel = true; };
         }
 
-        // 把独立程序窗体装进页签：去掉边框、保持它自己的设计尺寸（不拉伸，
-        // 免得两个程序各自的绝对定位布局被打乱），并拦掉它自己的关闭行为，
-        // 让它只能随外壳一起退出，避免按 Esc 或误点关闭后留下一个空白页。
-        void Embed(Form child, TabPage host)
+        void ShowAdv()
         {
-            child.TopLevel = false;
-            child.FormBorderStyle = FormBorderStyle.None;
-            child.StartPosition = FormStartPosition.Manual;
-            child.MinimumSize = Size.Empty;
-            child.MaximumSize = Size.Empty;
-
-            Size design = child.ClientSize;
-            child.Dock = DockStyle.None;
-            child.Location = Point.Empty;
-            child.Size = new Size(design.Width, design.Height + 4);
-
-            FormClosingEventHandler guard = (s, e) =>
-            {
-                if (!shuttingDown) e.Cancel = true;
-            };
-            child.FormClosing += guard;
-
-            host.Controls.Add(child);
-            child.Show();
-        }
-
+            if (adv == null || adv.IsDisposed)
+                adv = new AdvWindow(locale, fixer
 #if WITH_DOWNLOADER
-        // 下载器是 UserControl（不是独立窗体），直接按它自己的设计尺寸摆进去
-        static void EmbedPanel(Control panel, TabPage host)
-        {
-            Size design = panel.Size;
-            panel.Dock = DockStyle.None;
-            panel.Location = Point.Empty;
-            panel.Size = design;
-            host.Controls.Add(panel);
+                    , downloader
+#endif
+                    );
+            adv.Show();
+            adv.BringToFront();
         }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            try
+            {
+                int on = 1;
+                if (DwmSetWindowAttribute(Handle, 20, ref on, sizeof(int)) != 0)
+                    DwmSetWindowAttribute(Handle, 19, ref on, sizeof(int));
+            }
+            catch { }
+        }
+    }
+
+    // 高级设置：三块功能的开关集中一页，按功能分组
+    class AdvWindow : Form
+    {
+        static readonly Color C_BG = Color.FromArgb(0x0E, 0x11, 0x16);
+        static readonly Color C_CARD = Color.FromArgb(0x16, 0x1B, 0x23);
+        static readonly Color C_LINE = Color.FromArgb(0x2A, 0x33, 0x40);
+        static readonly Color C_TEXT = Color.FromArgb(0xE8, 0xEA, 0xF0);
+        static readonly Color C_SUB = Color.FromArgb(0x8B, 0x8B, 0x9C);
+
+        public AdvWindow(PbeLocaleTool.MainForm loc, PbeFix.MainForm fix
+#if WITH_DOWNLOADER
+            , DownloaderPanel dl
+#endif
+            )
+        {
+            Text = "高级设置 · PBE 工具箱";
+            BackColor = C_BG;
+            ForeColor = C_TEXT;
+            Font = new Font("Microsoft YaHei UI", 9f);
+            FormBorderStyle = FormBorderStyle.FixedToolWindow;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.CenterScreen;
+            DoubleBuffered = true;
+            ClientSize = new Size(600, 330);
+#if WITH_DOWNLOADER
+            ClientSize = new Size(600, 452);
 #endif
 
-        void Tabs_DrawItem(object sender, DrawItemEventArgs e)
-        {
-            Graphics g = e.Graphics;
-            Rectangle r = tabs.GetTabRect(e.Index);
-            bool selected = (tabs.SelectedIndex == e.Index);
-
-            using (SolidBrush back = new SolidBrush(selected ? C_CARD_HI : C_CARD))
-                g.FillRectangle(back, r);
-
-            if (selected)
+            FormClosing += (s, e) =>
             {
-                using (SolidBrush accent = new SolidBrush(C_ACCENT))
-                    g.FillRectangle(accent, new Rectangle(r.X, r.Bottom - 3, r.Width, 3));
-            }
+                if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); }
+            };
 
-            TextRenderer.DrawText(
-                g,
-                tabs.TabPages[e.Index].Text,
-                tabs.Font,
-                r,
-                selected ? C_TEXT : C_SUB,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            Panel c1 = Card(16, 12, 568, 162);
+            Cap(c1, "语言切换", "应用语言时一并处理的项");
+            if (loc != null) loc.MountAdvanced(c1);
+
+            Panel c2 = Card(16, 184, 568, 134);
+            Cap(c2, "卡更新修复", "修复卡在更新时的附加动作");
+            if (fix != null) fix.MountAdvanced(c2);
+
+#if WITH_DOWNLOADER
+            Panel c3 = Card(16, 328, 568, 112);
+            Cap(c3, "下载更新", null);
+            Label tip = new Label();
+            tip.Text = "安装参数里的 --installdir 会自动跟随主界面选的安装目录，一般不用改。";
+            tip.ForeColor = C_SUB;
+            tip.Font = new Font("Microsoft YaHei UI", 8.5f);
+            tip.AutoSize = false;
+            tip.BackColor = C_CARD;
+            tip.Bounds = new Rectangle(18, 36, 532, 18);
+            c3.Controls.Add(tip);
+            if (dl != null) dl.MountAdvanced(c3);
+#endif
+        }
+
+        Panel Card(int x, int y, int w, int h)
+        {
+            Panel p = new Panel();
+            p.Location = new Point(x, y);
+            p.Size = new Size(w, h);
+            p.BackColor = Color.Transparent;
+            p.Paint += (s, e) =>
+            {
+                Graphics g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                Rectangle r = new Rectangle(0, 0, p.Width - 1, p.Height - 1);
+                using (GraphicsPath path = Round(r, 10))
+                {
+                    using (SolidBrush b = new SolidBrush(C_CARD)) g.FillPath(b, path);
+                    using (Pen pen = new Pen(C_LINE)) g.DrawPath(pen, path);
+                }
+            };
+            Controls.Add(p);
+            return p;
+        }
+
+        void Cap(Panel card, string title, string hint)
+        {
+            Label l = new Label();
+            l.Text = title;
+            l.Font = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold);
+            l.ForeColor = C_TEXT;
+            l.AutoSize = true;
+            l.BackColor = C_CARD;
+            l.Location = new Point(18, 10);
+            card.Controls.Add(l);
+
+            if (hint != null)
+            {
+                Label h = new Label();
+                h.Text = hint;
+                h.Font = new Font("Microsoft YaHei UI", 8.5f);
+                h.ForeColor = C_SUB;
+                h.AutoSize = true;
+                h.BackColor = C_CARD;
+                h.Location = new Point(96, 12);
+                card.Controls.Add(h);
+            }
+        }
+
+        static GraphicsPath Round(Rectangle r, int radius)
+        {
+            GraphicsPath p = new GraphicsPath();
+            int d = radius * 2;
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
         }
     }
 }

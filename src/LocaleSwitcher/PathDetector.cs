@@ -1,4 +1,4 @@
-// PBE / Riot Client 安装位置自动探测
+﻿// PBE / Riot Client 安装位置自动探测
 // 安装位置不固定（可能在任何盘、任何目录），按可靠性从高到低级联探测：
 //   1. 用户手动指定的记录（LocalAppData 下的小 ini）
 //   2. ProgramData\Riot Games\Metadata 里的 product_install_full_path

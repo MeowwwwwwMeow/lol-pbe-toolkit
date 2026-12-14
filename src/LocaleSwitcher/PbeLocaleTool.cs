@@ -1,4 +1,4 @@
-// PBE 语言切换器 —— 独立单文件 GUI 工具
+﻿// PBE 语言切换器 —— 独立单文件 GUI 工具
 // 通过客户端自身配置切换界面语言：关闭客户端 -> 备份 -> 改 yaml 的 locale 字段 -> 可一键还原
 // 特性：不常驻、不写注册表、不装服务、不设开机自启、不替换任何 pak/wad
 using System;
@@ -20,16 +20,16 @@ namespace PbeLocaleTool
         public static readonly Color Bg       = Color.FromArgb(0x0E, 0x11, 0x16);
         public static readonly Color Card     = Color.FromArgb(0x16, 0x1B, 0x23);
         public static readonly Color CardHi   = Color.FromArgb(0x1D, 0x24, 0x2E);
-        public static readonly Color Border   = Color.FromArgb(0x27, 0x2F, 0x3C);
-        public static readonly Color Text     = Color.FromArgb(0xE8, 0xEC, 0xF3);
-        public static readonly Color Sub      = Color.FromArgb(0x8B, 0x96, 0xA8);
-        public static readonly Color Dim      = Color.FromArgb(0x5E, 0x6A, 0x7D);
+        public static readonly Color Border   = Color.FromArgb(0x2A, 0x33, 0x40);
+        public static readonly Color Text     = Color.FromArgb(0xE8, 0xEA, 0xF0);
+        public static readonly Color Sub      = Color.FromArgb(0x8B, 0x8B, 0x9C);
+        public static readonly Color Dim      = Color.FromArgb(0x6B, 0x72, 0x80);
         public static readonly Color Accent   = Color.FromArgb(0x3B, 0x82, 0xF6);
         public static readonly Color AccentHi = Color.FromArgb(0x55, 0x94, 0xF8);
-        public static readonly Color Ok       = Color.FromArgb(0x34, 0xD3, 0x99);
-        public static readonly Color Warn     = Color.FromArgb(0xF5, 0x9E, 0x0B);
-        public static readonly Color Err      = Color.FromArgb(0xEF, 0x44, 0x44);
-        public static readonly Color LogBg    = Color.FromArgb(0x0A, 0x0D, 0x12);
+        public static readonly Color Ok       = Color.FromArgb(0x3D, 0xD6, 0x8C);
+        public static readonly Color Warn     = Color.FromArgb(0xF5, 0xA6, 0x23);
+        public static readonly Color Err      = Color.FromArgb(0xF0, 0x5B, 0x5B);
+        public static readonly Color LogBg    = Color.FromArgb(0x0B, 0x0D, 0x12);
     }
 
     static class U
@@ -97,6 +97,47 @@ namespace PbeLocaleTool
         }
     }
 
+    // 日志窗口：主界面不再常驻日志，需要时从「高级」菜单打开
+    class LogHost : Form
+    {
+        public readonly RichTextBox Log;
+
+        public LogHost(string title)
+        {
+            Text = title;
+            ClientSize = new Size(640, 400);
+            BackColor = Color.FromArgb(0x0E, 0x11, 0x16);
+            ForeColor = Color.FromArgb(0xE8, 0xEA, 0xF0);
+            FormBorderStyle = FormBorderStyle.FixedToolWindow;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.CenterScreen;
+            Font = new Font("Microsoft YaHei UI", 9f);
+            Padding = new Padding(10);
+
+            Log = new RichTextBox();
+            Log.Dock = DockStyle.Fill;
+            Log.BackColor = Color.FromArgb(0x0B, 0x0D, 0x12);
+            Log.ForeColor = Color.FromArgb(0xB6, 0xC2, 0xD4);
+            Log.BorderStyle = BorderStyle.None;
+            Log.ReadOnly = true;
+            Log.Font = new Font("Consolas", 9f);
+            Log.DetectUrls = false;
+            Log.ScrollBars = RichTextBoxScrollBars.Vertical;
+            Controls.Add(Log);
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            base.OnFormClosing(e);
+            if (e.CloseReason == CloseReason.UserClosing)
+            {
+                e.Cancel = true;
+                Hide();
+            }
+        }
+    }
     class RoundButton : Control
     {
         public bool Primary = false;
@@ -107,15 +148,34 @@ namespace PbeLocaleTool
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             Cursor = Cursors.Hand;
-            Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Regular);
+            Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Regular);
             BackColor = P.Bg;
         }
         protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { hover = false; down = false; Invalidate(); base.OnMouseLeave(e); }
         protected override void OnMouseDown(MouseEventArgs e) { down = true; Invalidate(); base.OnMouseDown(e); }
         protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
-        protected override void OnPaint(PaintEventArgs e)
+        protected override void OnTextChanged(EventArgs e) { base.OnTextChanged(e); Invalidate(); }
+        protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
+        // 文字放不下就自动降半号，保证按钮上不会出现半截字
+        Font FitFont()
         {
+            Font f = Font;
+            int avail = Width - 14;
+            if (avail <= 10) return f;
+            if (TextRenderer.MeasureText(Text, f).Width <= avail) return f;
+            float sz = f.Size;
+            while (sz > 6.5f)
+            {
+                sz -= 0.5f;
+                Font t = new Font(f.FontFamily, sz, f.Style);
+                if (TextRenderer.MeasureText(Text, t).Width <= avail) return t;
+                t.Dispose();
+            }
+            return f;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)        {
             var g = e.Graphics;
             g.Clear(Surface);
             var r = new Rectangle(0, 0, Width - 1, Height - 1);
@@ -125,7 +185,9 @@ namespace PbeLocaleTool
             else { bg = hover ? P.CardHi : Color.FromArgb(0x1A, 0x20, 0x29); fg = P.Text; bd = hover ? Color.FromArgb(0x3A, 0x44, 0x55) : P.Border; }
             U.FillRound(g, r, 7, bg);
             U.StrokeRound(g, r, 7, bd, 1f);
-            TextRenderer.DrawText(g, Text, Font, r, fg, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            Font f2 = FitFont();
+            TextRenderer.DrawText(g, Text, f2, r, fg, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            if (!object.ReferenceEquals(f2, Font)) f2.Dispose();
         }
     }
 
@@ -154,7 +216,7 @@ namespace PbeLocaleTool
         public LangPicker(string[] items)
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            Font = new Font("Consolas", 10.5f, FontStyle.Bold);
+            Font = new Font("Consolas", 10f, FontStyle.Bold);
             BackColor = P.Card;
             Cursor = Cursors.Hand;
             Height = 32;
@@ -211,7 +273,7 @@ namespace PbeLocaleTool
         public DarkCheck()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
-            Font = new Font("Microsoft YaHei UI", 9.2f);
+            Font = new Font("Microsoft YaHei UI", 9f);
             ForeColor = P.Sub;
             BackColor = P.Card;
             Cursor = Cursors.Hand;
@@ -266,8 +328,8 @@ namespace PbeLocaleTool
             using (var b = new SolidBrush(Color.FromArgb(48, dot))) g.FillEllipse(b, 12, Height / 2 - 7, 14, 14);
             using (var b = new SolidBrush(dot)) g.FillEllipse(b, 15, Height / 2 - 4, 8, 8);
 
-            var fTitle = new Font("Microsoft YaHei UI", 10f, FontStyle.Regular);
-            var fPath = new Font("Consolas", 8f);
+            var fTitle = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Regular);
+            var fPath = new Font("Consolas", 8.5f);
             var fVal = new Font("Consolas", 9f, FontStyle.Bold);
 
             int x = 36;
@@ -303,13 +365,19 @@ namespace PbeLocaleTool
         RoundButton btnApply, btnRestore, btnRefresh, btnOpen, btnLog, btnUnlock;
         RichTextBox log;
         Label lblTargetHint;
+        Form advHost;
+        LogHost logHost;
+        Panel content;
+        Label badge;
+        RoundButton advBtn;
+        bool embedded;
 
         public MainForm()
         {
             Text = APP;
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(900, 740);
+            ClientSize = new Size(900, 288);
             BackColor = P.Bg;
             Font = new Font("Microsoft YaHei UI", 9f);
             DoubleBuffered = true;
@@ -321,6 +389,8 @@ namespace PbeLocaleTool
             BuildRows();
             BuildButtons();
             BuildLog();
+
+            BuildContentHost();
 
             KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) Close(); };
 
@@ -334,6 +404,69 @@ namespace PbeLocaleTool
 
         // ---------- 顶栏 ----------
         Panel titleBar;
+        Label btnClose, btnMin;
+
+        // 被合并外壳嵌入时，关窗/最小化由外壳统一负责，这里把自绘按钮收掉
+        public void SetEmbedded(bool emb)
+        {
+            embedded = emb;
+            if (btnClose != null) btnClose.Visible = !emb;
+            if (btnMin != null) btnMin.Visible = !emb;
+            if (badge != null) badge.Visible = !emb;
+            if (advBtn != null) advBtn.Visible = !emb;
+            if (titleBar != null) titleBar.Visible = !emb;
+            if (content == null) return;
+            content.Top = emb ? 0 : 68;
+            ClientSize = new Size(900, emb ? 220 : 288);
+        }
+
+        // 单页布局：所有内容放进 content，嵌入外壳时把标题条腾出来
+        void BuildContentHost()
+        {
+            content = new Panel();
+            content.Bounds = new Rectangle(0, 68, 900, 220);
+            content.BackColor = P.Bg;
+            Controls.Add(content);
+
+            var moves = new List<Control>();
+            foreach (Control c in Controls) if (c != titleBar && c != content && c != advBtn) moves.Add(c);
+            foreach (var c in moves) { Controls.Remove(c); content.Controls.Add(c); }
+            SetEmbedded(false);
+        }
+
+        // 把四个开关交给统一的高级设置窗（合并版只有一个入口）
+        public int MountAdvanced(Control host)
+        {
+            Control[] arr = new Control[] { chkLive, chkClose, chkLock, chkLaunch };
+            int n = 0;
+            foreach (Control c in arr)
+            {
+                if (c == null) continue;
+                host.Controls.Add(c);
+                c.Location = new Point(18, 40 + n * 28);
+                c.Width = 420;
+                c.Height = 24;
+                c.BackColor = P.Card;
+                n++;
+            }
+            return 40 + n * 28;
+        }
+
+        public void OpenAdv()
+        {
+            try { advHost.Show(); advHost.BringToFront(); } catch (ObjectDisposedException) { }
+        }
+
+        public void OpenLog()
+        {
+#if LOCALE
+            EnsureLog();
+            logHost.Show();
+            logHost.BringToFront();
+#else
+            PbeToolkit.LogHub.ShowHost();
+#endif
+        }
         void BuildTitleBar()
         {
             titleBar = new Panel { Bounds = new Rectangle(0, 0, 900, 68), BackColor = P.Bg };
@@ -354,10 +487,10 @@ namespace PbeLocaleTool
             var t = new Label
             {
                 Text = APP,
-                Font = new Font("Microsoft YaHei UI", 14f, FontStyle.Regular),
+                Font = new Font("Microsoft YaHei UI", 16f, FontStyle.Bold),
                 ForeColor = P.Text,
                 AutoSize = false,
-                Bounds = new Rectangle(68, 14, 320, 26),
+                Bounds = new Rectangle(68, 8, 380, 30),
                 BackColor = Color.Transparent
             };
             t.MouseDown += DragMove;
@@ -366,46 +499,46 @@ namespace PbeLocaleTool
             var st = new Label
             {
                 Text = "独立运行 · 不常驻 · 无服务 · 无开机自启 · 仅改配置文件",
-                Font = new Font("Microsoft YaHei UI", 8.6f),
+                Font = new Font("Microsoft YaHei UI", 9f),
                 ForeColor = P.Dim,
                 AutoSize = false,
-                Bounds = new Rectangle(68, 39, 480, 18),
+                Bounds = new Rectangle(68, 40, 520, 18),
                 BackColor = Color.Transparent
             };
             st.MouseDown += DragMove;
             titleBar.Controls.Add(st);
 
-            var close = new Label
+            btnClose = new Label
             {
                 Text = "✕", Font = new Font("Segoe UI", 11f), ForeColor = P.Sub,
                 TextAlign = ContentAlignment.MiddleCenter,
                 Bounds = new Rectangle(858, 16, 30, 30), BackColor = Color.Transparent
             };
-            close.MouseEnter += (s, e) => { close.ForeColor = P.Err; close.BackColor = Color.FromArgb(0x2A, 0x16, 0x18); };
-            close.MouseLeave += (s, e) => { close.ForeColor = P.Sub; close.BackColor = Color.Transparent; };
-            close.Click += (s, e) => Close();
-            titleBar.Controls.Add(close);
+            btnClose.MouseEnter += (s, e) => { btnClose.ForeColor = P.Err; btnClose.BackColor = Color.FromArgb(0x2A, 0x16, 0x18); };
+            btnClose.MouseLeave += (s, e) => { btnClose.ForeColor = P.Sub; btnClose.BackColor = Color.Transparent; };
+            btnClose.Click += (s, e) => Close();
+            titleBar.Controls.Add(btnClose);
 
-            var min = new Label
+            btnMin = new Label
             {
                 Text = "—", Font = new Font("Segoe UI", 11f), ForeColor = P.Sub,
                 TextAlign = ContentAlignment.MiddleCenter,
                 Bounds = new Rectangle(824, 16, 30, 30), BackColor = Color.Transparent
             };
-            min.MouseEnter += (s, e) => { min.ForeColor = P.Text; min.BackColor = P.CardHi; };
-            min.MouseLeave += (s, e) => { min.ForeColor = P.Sub; min.BackColor = Color.Transparent; };
-            min.Click += (s, e) => WindowState = FormWindowState.Minimized;
-            titleBar.Controls.Add(min);
+            btnMin.MouseEnter += (s, e) => { btnMin.ForeColor = P.Text; btnMin.BackColor = P.CardHi; };
+            btnMin.MouseLeave += (s, e) => { btnMin.ForeColor = P.Sub; btnMin.BackColor = Color.Transparent; };
+            btnMin.Click += (s, e) => WindowState = FormWindowState.Minimized;
+            titleBar.Controls.Add(btnMin);
 
             bool admin = IsAdmin();
-            var badge = new Label
+            badge = new Label
             {
                 Text = admin ? "管理员" : "受限权限",
-                Font = new Font("Microsoft YaHei UI", 8f),
+                Font = new Font("Microsoft YaHei UI", 8.5f),
                 ForeColor = admin ? P.Ok : P.Warn,
                 BackColor = Color.Transparent,
                 TextAlign = ContentAlignment.MiddleRight,
-                Bounds = new Rectangle(700, 22, 112, 20)
+                Bounds = new Rectangle(620, 22, 116, 20)
             };
             titleBar.Controls.Add(badge);
         }
@@ -440,18 +573,18 @@ namespace PbeLocaleTool
         // ---------- 语言卡片 ----------
         void BuildLangCard()
         {
-            var card = new Card { Bounds = new Rectangle(24, 80, 852, 140) };
+            var card = new Card { Bounds = new Rectangle(24, 0, 392, 186) };
             Controls.Add(card);
 
             var h = new Label
             {
-                Text = "目标语言", Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold),
-                ForeColor = P.Text, Bounds = new Rectangle(20, 12, 120, 20), BackColor = P.Card
+                Text = "语言与目录", Font = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold),
+                ForeColor = P.Text, Bounds = new Rectangle(18, 10, 160, 20), BackColor = P.Card
             };
             card.Controls.Add(h);
 
             combo = new LangPicker(new string[] { "zh_CN", "zh_TW", "zh_MY", "en_US", "ko_KR", "ja_JP" });
-            combo.Bounds = new Rectangle(20, 36, 220, 32);
+            combo.Bounds = new Rectangle(18, 34, 178, 32);
             combo.Value = "zh_CN";
             combo.ValueChanged += (s, e) => { UpdateHint(); Refresh_(); };
             card.Controls.Add(combo);
@@ -459,54 +592,25 @@ namespace PbeLocaleTool
             lblTargetHint = new Label
             {
                 Text = "",
-                Font = new Font("Microsoft YaHei UI", 8.5f),
+                Font = new Font("Microsoft YaHei UI", 8f),
                 ForeColor = P.Dim,
                 AutoSize = false,
-                Bounds = new Rectangle(256, 12, 576, 34),
+                Bounds = new Rectangle(204, 32, 176, 54),
                 BackColor = P.Card
             };
             card.Controls.Add(lblTargetHint);
 
-            chkLive = new DarkCheck
-            {
-                Text = "同时处理正式服清单",
-                Bounds = new Rectangle(256, 44, 220, 24), BackColor = P.Card, Checked = true
-            };
-            chkLive.CheckedChanged += (s, e) => Refresh_();
-            card.Controls.Add(chkLive);
-
-            chkClose = new DarkCheck
-            {
-                Text = "应用前关闭客户端",
-                Bounds = new Rectangle(566, 44, 200, 24), BackColor = P.Card, Checked = true
-            };
-            card.Controls.Add(chkClose);
-
-            chkLock = new DarkCheck
-            {
-                Text = "应用后锁定只读（防覆写）",
-                Bounds = new Rectangle(256, 70, 220, 24), BackColor = P.Card, Checked = true
-            };
-            card.Controls.Add(chkLock);
-
-            chkLaunch = new DarkCheck
-            {
-                Text = "应用后启动客户端",
-                Bounds = new Rectangle(566, 70, 200, 24), BackColor = P.Card, Checked = true
-            };
-            card.Controls.Add(chkLaunch);
-
             var pbe = new Label
             {
-                Text = "", Font = new Font("Consolas", 8.2f), ForeColor = P.Dim,
-                Bounds = new Rectangle(20, 114, 576, 16), BackColor = P.Card, Name = "lblPbe"
+                Text = "", Font = new Font("Consolas", 8.5f), ForeColor = P.Dim,
+                Bounds = new Rectangle(18, 80, 358, 34), BackColor = P.Card, Name = "lblPbe"
             };
             card.Controls.Add(pbe);
 
             var btnRedetect = new RoundButton
             {
-                Text = "重新检测", Surface = P.Card, Bounds = new Rectangle(606, 106, 96, 28),
-                Font = new Font("Microsoft YaHei UI", 8.5f)
+                Text = "检测 PBE 路径", Surface = P.Card, Bounds = new Rectangle(18, 124, 132, 30),
+                Font = new Font("Microsoft YaHei UI", 9f)
             };
             btnRedetect.Click += (s, e) =>
             {
@@ -519,13 +623,12 @@ namespace PbeLocaleTool
 
             var btnPick = new RoundButton
             {
-                Text = "指定目录", Surface = P.Card, Bounds = new Rectangle(710, 106, 96, 28),
-                Font = new Font("Microsoft YaHei UI", 8.5f)
+                Text = "指定 PBE 目录", Surface = P.Card, Bounds = new Rectangle(156, 124, 132, 30),
+                Font = new Font("Microsoft YaHei UI", 9f)
             };
             btnPick.Click += (s, e) => PickDir();
             card.Controls.Add(btnPick);
         }
-
         void PickDir()
         {
             using (var fbd = new FolderBrowserDialog())
@@ -556,96 +659,147 @@ namespace PbeLocaleTool
         {
             string lang = combo.Value;
             if (lang == "zh_CN")
-                lblTargetHint.Text = "把 locale 字段写成 zh_CN。PBE 自带官方简中资源，客户端以 --locale=zh_CN 启动即可显示中文。";
+                lblTargetHint.Text = "写入 zh_CN，PBE 自带官方简中资源，重启客户端即显示中文。";
             else if (lang == "en_US")
-                lblTargetHint.Text = "恢复英文。PBE 默认语言，可用它排查中文导致的显示异常。";
+                lblTargetHint.Text = "恢复英文，PBE 默认语言，可用于排查显示异常。";
             else
-                lblTargetHint.Text = "写入 " + lang + "。注意：仅当该语言在 product_settings 的 available_locales 中时才稳定生效。";
+                lblTargetHint.Text = "写入 " + lang + "，仅当该语言在可用列表内才稳定生效。";
         }
 
         // ---------- 配置文件行 ----------
         void BuildRows()
         {
-            var card = new Card { Bounds = new Rectangle(24, 230, 852, 296) };
+            var card = new Card { Bounds = new Rectangle(424, 0, 452, 186) };
             Controls.Add(card);
 
             var h = new Label
             {
-                Text = "配置文件状态", Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold),
-                ForeColor = P.Text, Bounds = new Rectangle(20, 14, 160, 20), BackColor = P.Card
+                Text = "配置文件状态", Font = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold),
+                ForeColor = P.Text, Bounds = new Rectangle(18, 10, 160, 20), BackColor = P.Card
             };
             card.Controls.Add(h);
 
             var tip = new Label
             {
-                Text = "点击任意一行可在资源管理器中定位该文件",
-                Font = new Font("Microsoft YaHei UI", 8.4f), ForeColor = P.Dim,
-                Bounds = new Rectangle(150, 16, 400, 18), BackColor = P.Card
+                Text = "点任意一行可在资源管理器中定位",
+                Font = new Font("Microsoft YaHei UI", 8.5f), ForeColor = P.Dim,
+                Bounds = new Rectangle(180, 12, 260, 18), BackColor = P.Card
             };
             card.Controls.Add(tip);
 
             string[] titles = { "PBE 产品清单", "Riot Client 全局配置", "PBE 客户端配置 (LCU)", "正式服产品清单" };
             for (int i = 0; i < 4; i++)
             {
-                var rv = new RowView { Bounds = new Rectangle(12, 40 + i * 62, 828, 58) };
+                var rv = new RowView { Bounds = new Rectangle(12, 32 + i * 38, 428, 38) };
                 int idx = i;
                 rv.Click += (s, e) => RevealFile(idx);
                 card.Controls.Add(rv);
                 rows.Add(rv);
             }
         }
-
         // ---------- 按钮 ----------
         void BuildButtons()
         {
-            btnApply = new RoundButton { Text = "应用语言设置", Primary = true, Bounds = new Rectangle(24, 536, 168, 42) };
+            btnApply = new RoundButton { Text = "应用语言设置", Primary = true, Bounds = new Rectangle(24, 192, 160, 32) };
             btnApply.Click += (s, e) => Apply();
 
-            btnRestore = new RoundButton { Text = "从备份还原", Danger = true, Bounds = new Rectangle(200, 536, 130, 42) };
+            btnRestore = new RoundButton { Text = "从备份还原", Danger = true, Bounds = new Rectangle(192, 192, 128, 32) };
             btnRestore.Click += (s, e) => Restore();
 
-            btnUnlock = new RoundButton { Text = "解除只读锁定", Bounds = new Rectangle(338, 536, 120, 42) };
+            btnUnlock = new RoundButton { Text = "解除只读锁定", Bounds = new Rectangle(328, 192, 128, 32) };
             btnUnlock.Click += (s, e) => UnlockAll(true);
 
-            btnRefresh = new RoundButton { Text = "刷新状态", Bounds = new Rectangle(466, 536, 100, 42) };
+            btnRefresh = new RoundButton { Text = "刷新状态", Bounds = new Rectangle(464, 192, 116, 32) };
             btnRefresh.Click += (s, e) => { Refresh_(); Append("已刷新状态。", P.Sub); };
 
-            btnOpen = new RoundButton { Text = "打开 PBE 目录", Bounds = new Rectangle(574, 536, 130, 42) };
+            btnOpen = new RoundButton { Text = "打开 PBE 目录", Bounds = new Rectangle(588, 192, 120, 32) };
             btnOpen.Click += (s, e) => OpenDir(pbeRoot);
 
-            btnLog = new RoundButton { Text = "读取客户端实际语言", Bounds = new Rectangle(712, 536, 150, 42) };
+            btnLog = new RoundButton { Text = "读取客户端实际语言", Bounds = new Rectangle(716, 192, 160, 32) };
             btnLog.Click += (s, e) => ReadClientLocale();
 
             Controls.Add(btnApply); Controls.Add(btnRestore); Controls.Add(btnUnlock);
             Controls.Add(btnRefresh); Controls.Add(btnOpen); Controls.Add(btnLog);
         }
 
-        // ---------- 日志 ----------
+        // ---------- 高级 / 日志 ----------
+        // 主界面不常驻日志区：日志和少用的开关收进「高级」菜单背后的独立小窗
         void BuildLog()
         {
-            var card = new Card { Bounds = new Rectangle(24, 588, 852, 130) };
-            Controls.Add(card);
+            logHost = new LogHost("运行日志 · PBE 语言切换器");
+            log = logHost.Log;
 
-            var h = new Label
+            advHost = new Form();
+            advHost.Text = "高级设置 · 语言切换";
+            advHost.ClientSize = new Size(440, 236);
+            advHost.BackColor = P.Bg;
+            advHost.ForeColor = P.Text;
+            advHost.Font = new Font("Microsoft YaHei UI", 9f);
+            advHost.FormBorderStyle = FormBorderStyle.FixedToolWindow;
+            advHost.MaximizeBox = false;
+            advHost.MinimizeBox = false;
+            advHost.ShowInTaskbar = false;
+            advHost.StartPosition = FormStartPosition.CenterScreen;
+            advHost.FormClosing += (s, e) =>
             {
-                Text = "操作日志", Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold),
-                ForeColor = P.Text, Bounds = new Rectangle(20, 10, 100, 20), BackColor = P.Card
+                if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; ((Form)s).Hide(); }
             };
-            card.Controls.Add(h);
 
-            log = new RichTextBox
+
+            chkLive = new DarkCheck { Text = "同时处理正式服清单", Bounds = new Rectangle(18, 42, 220, 24), BackColor = P.Bg, Checked = true };
+            chkLive.CheckedChanged += (s, e) => Refresh_();
+            advHost.Controls.Add(chkLive);
+
+            chkClose = new DarkCheck { Text = "应用前关闭客户端", Bounds = new Rectangle(18, 72, 220, 24), BackColor = P.Bg, Checked = true };
+            advHost.Controls.Add(chkClose);
+
+            chkLock = new DarkCheck { Text = "应用后锁定只读（防覆写）", Bounds = new Rectangle(18, 102, 260, 24), BackColor = P.Bg, Checked = true };
+            advHost.Controls.Add(chkLock);
+
+            chkLaunch = new DarkCheck { Text = "应用后启动客户端", Bounds = new Rectangle(18, 132, 220, 24), BackColor = P.Bg, Checked = true };
+            advHost.Controls.Add(chkLaunch);
+
+            advBtn = new RoundButton
             {
-                Bounds = new Rectangle(16, 32, 820, 84),
-                BackColor = P.LogBg, ForeColor = Color.FromArgb(0xB6, 0xC2, 0xD4),
-                BorderStyle = BorderStyle.None, ReadOnly = true,
-                Font = new Font("Consolas", 8.8f), ScrollBars = RichTextBoxScrollBars.Vertical,
-                DetectUrls = false
+                Text = "高级 ▾", Surface = P.Bg, Bounds = new Rectangle(770, 26, 106, 30),
+                Font = new Font("Microsoft YaHei UI", 9f)
             };
-            card.Controls.Add(log);
+            advBtn.Click += (s, e) => ShowAdvMenu(advBtn);
+            Controls.Add(advBtn);
+            advBtn.BringToFront();
         }
 
+        void ShowAdvMenu(Control anchor)
+        {
+            ContextMenuStrip m = new ContextMenuStrip();
+            m.Renderer = new ToolStripProfessionalRenderer(new DarkColors());
+            m.BackColor = P.CardHi;
+            m.ForeColor = P.Text;
+            m.ShowImageMargin = false;
+            m.Font = new Font("Microsoft YaHei UI", 9f);
+
+            ToolStripMenuItem a = new ToolStripMenuItem("高级设置");
+            a.ForeColor = P.Text; a.BackColor = P.CardHi;
+            a.Click += (s, e) =>
+            {
+                try { advHost.Show(); advHost.BringToFront(); } catch (ObjectDisposedException) { }
+            };
+            m.Items.Add(a);
+
+            ToolStripMenuItem b = new ToolStripMenuItem("运行日志");
+            b.ForeColor = P.Text; b.BackColor = P.CardHi;
+            b.Click += (s, e) => OpenLog();
+            m.Items.Add(b);
+
+            m.Show(anchor, new Point(0, anchor.Height + 2));
+        }
         void Append(string msg, Color c)
         {
+#if !LOCALE
+            PbeToolkit.LogHub.Write("语言", msg, c);
+            return;
+#endif
+            EnsureLog();
             if (log == null) return;
             log.SelectionStart = log.TextLength;
             log.SelectionLength = 0;
@@ -655,6 +809,20 @@ namespace PbeLocaleTool
             log.AppendText(msg + "\n");
             log.SelectionStart = log.TextLength;
             log.ScrollToCaret();
+            try { logRtf = log.Rtf; } catch { }
+        }
+
+        string logRtf;
+
+        void EnsureLog()
+        {
+            if (logHost != null && !logHost.IsDisposed && log != null && !log.IsDisposed) return;
+            logHost = new LogHost("运行日志 · PBE 语言切换器");
+            log = logHost.Log;
+            if (!string.IsNullOrEmpty(logRtf))
+            {
+                try { log.Rtf = logRtf; } catch { }
+            }
         }
 
         // ---------- 路径发现 ----------
@@ -725,7 +893,7 @@ namespace PbeLocaleTool
 
             string text0 = pbeRoot == null
                 ? "未检测到 PBE 目录 · 点右侧【指定目录】手动选择，或先启动一次客户端让系统写入元数据"
-                : "PBE：" + pbeRoot + "   [来源：" + pd.PbeSource + "]";
+                : "PBE：" + pbeRoot + "\r\n来源：" + pd.PbeSource;
             if (found != null) found.Text = text0;
 
             SetRow(0, "PBE 产品清单", @"Metadata\league_of_legends.pbe\league_of_legends.pbe.product_settings.yaml", PbeProductFile, lang, true);

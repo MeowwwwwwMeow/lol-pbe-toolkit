@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -938,10 +938,243 @@ namespace PbeFix
     }
 
     // ============================ 自绘卡片 ============================
+    // 自绘进度条：系统 ProgressBar 在深色界面上会露出一条白底
+    class MiniBar : Control
+    {
+        int _value;
+        int _max = 100;
+
+        public int Value
+        {
+            get { return _value; }
+            set { _value = value < 0 ? 0 : (value > _max ? _max : value); Invalidate(); }
+        }
+
+        public int Maximum
+        {
+            get { return _max; }
+            set { _max = value <= 0 ? 1 : value; Invalidate(); }
+        }
+
+        public MiniBar()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(0x0B, 0x0D, 0x12)))
+                g.FillRectangle(b, r);
+
+            int w = (int)((double)(Width - 2) * _value / _max);
+            if (w > 0)
+            {
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(0x3B, 0x82, 0xF6)))
+                    g.FillRectangle(b, 1, 1, w, Height - 2);
+            }
+
+            using (Pen p = new Pen(Color.FromArgb(0x2A, 0x33, 0x40)))
+                g.DrawRectangle(p, r);
+        }
+    }
+
+    // 日志窗口
+    // 深色复选框，和语言页的开关同一套外观
+    class DarkChk : CheckBox
+    {
+        public DarkChk()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+            AutoSize = false;
+            Width = 420;
+            Height = 24;
+            Font = new Font("Microsoft YaHei UI", 9f);
+            ForeColor = Color.FromArgb(0x8B, 0x8B, 0x9C);
+            BackColor = Color.FromArgb(0x16, 0x1B, 0x23);
+            Cursor = Cursors.Hand;
+        }
+
+        protected override void OnCheckedChanged(EventArgs e) { base.OnCheckedChanged(e); Invalidate(); }
+
+        static System.Drawing.Drawing2D.GraphicsPath Round(Rectangle r, int radius)
+        {
+            System.Drawing.Drawing2D.GraphicsPath p = new System.Drawing.Drawing2D.GraphicsPath();
+            int d = radius * 2;
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.Clear(BackColor);
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            int s = 16, y = (Height - s) / 2;
+            Rectangle box = new Rectangle(0, y, s, s);
+            if (Checked)
+            {
+                using (System.Drawing.Drawing2D.GraphicsPath p = Round(box, 4))
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(0x3B, 0x82, 0xF6))) g.FillPath(b, p);
+            }
+            else
+            {
+                using (System.Drawing.Drawing2D.GraphicsPath p = Round(box, 4))
+                {
+                    using (SolidBrush b = new SolidBrush(Color.FromArgb(0x1E, 0x25, 0x31))) g.FillPath(b, p);
+                    using (Pen pen = new Pen(Color.FromArgb(0x2A, 0x33, 0x40), 1f)) g.DrawPath(pen, p);
+                }
+            }
+            if (Checked)
+            {
+                using (Pen pn = new Pen(Color.White, 2f))
+                    g.DrawLines(pn, new Point[] { new Point(4, y + 8), new Point(7, y + 11), new Point(12, y + 5) });
+            }
+            TextRenderer.DrawText(g, Text, Font, new Rectangle(s + 8, 0, Width - s - 8, Height), ForeColor,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+        }
+    }
+    class FixLogHost : Form
+    {
+        public readonly RichTextBox Log;
+
+        public FixLogHost(string title)
+        {
+            Text = title;
+            ClientSize = new Size(640, 400);
+            BackColor = Color.FromArgb(0x0E, 0x11, 0x16);
+            ForeColor = Color.FromArgb(0xE8, 0xEA, 0xF0);
+            FormBorderStyle = FormBorderStyle.FixedToolWindow;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.CenterScreen;
+            Font = new Font("Microsoft YaHei UI", 9F);
+            Padding = new Padding(10);
+
+            Log = new RichTextBox();
+            Log.Dock = DockStyle.Fill;
+            Log.BackColor = Color.FromArgb(0x0B, 0x0D, 0x12);
+            Log.ForeColor = Color.FromArgb(0xB6, 0xC2, 0xD4);
+            Log.BorderStyle = BorderStyle.None;
+            Log.ReadOnly = true;
+            Log.Font = new Font("Consolas", 9F);
+            Log.DetectUrls = false;
+            Log.ScrollBars = RichTextBoxScrollBars.Vertical;
+            Controls.Add(Log);
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            base.OnFormClosing(e);
+            if (e.CloseReason == CloseReason.UserClosing)
+            {
+                e.Cancel = true;
+                Hide();
+            }
+        }
+    }
+
+    // 深色下拉菜单配色
+    class FixMenuColors : ProfessionalColorTable
+    {
+        public override Color MenuItemSelected { get { return Color.FromArgb(0x3B, 0x82, 0xF6); } }
+        public override Color MenuItemSelectedGradientBegin { get { return Color.FromArgb(0x3B, 0x82, 0xF6); } }
+        public override Color MenuItemSelectedGradientEnd { get { return Color.FromArgb(0x3B, 0x82, 0xF6); } }
+        public override Color MenuItemBorder { get { return Color.FromArgb(0x3B, 0x82, 0xF6); } }
+        public override Color MenuBorder { get { return Color.FromArgb(0x2A, 0x33, 0x40); } }
+        public override Color ToolStripDropDownBackground { get { return Color.FromArgb(0x1D, 0x24, 0x2E); } }
+        public override Color ImageMarginGradientBegin { get { return Color.FromArgb(0x1D, 0x24, 0x2E); } }
+        public override Color ImageMarginGradientMiddle { get { return Color.FromArgb(0x1D, 0x24, 0x2E); } }
+        public override Color ImageMarginGradientEnd { get { return Color.FromArgb(0x1D, 0x24, 0x2E); } }
+        public override Color SeparatorDark { get { return Color.FromArgb(0x2A, 0x33, 0x40); } }
+        public override Color SeparatorLight { get { return Color.FromArgb(0x2A, 0x33, 0x40); } }
+    }
+    // 圆角按钮（半径 7），和语言切换页的自绘按钮保持一致
+    class RoundBtn : Control
+    {
+        public bool Primary = false;
+        public Color Surface = Color.FromArgb(0x0E, 0x11, 0x16);
+        bool hover = false, down = false;
+
+        public RoundBtn()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint
+                | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Cursor = Cursors.Hand;
+            Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Regular);
+            BackColor = Surface;
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; down = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { down = true; Invalidate(); base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
+        protected override void OnTextChanged(EventArgs e) { base.OnTextChanged(e); Invalidate(); }
+        protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
+
+        // 文字放不下就自动降半号，保证按钮上不会出现半截字
+        Font FitFont()
+        {
+            Font f = Font;
+            int avail = Width - 14;
+            if (avail <= 10) return f;
+            if (TextRenderer.MeasureText(Text, f).Width <= avail) return f;
+            float sz = f.Size;
+            while (sz > 6.5f)
+            {
+                sz -= 0.5f;
+                Font t = new Font(f.FontFamily, sz, f.Style);
+                if (TextRenderer.MeasureText(Text, t).Width <= avail) return t;
+                t.Dispose();
+            }
+            return f;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)        {
+            Graphics g = e.Graphics;
+            g.Clear(Surface);
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
+            Color bg, fg, bd;
+            if (Primary)
+            {
+                bg = down ? Color.FromArgb(0x2C, 0x66, 0xC9) : (hover ? Color.FromArgb(0x55, 0x94, 0xF8) : Color.FromArgb(0x3B, 0x82, 0xF6));
+                fg = Color.White;
+                bd = bg;
+            }
+            else
+            {
+                bg = hover ? Color.FromArgb(0x24, 0x2C, 0x38) : Color.FromArgb(0x1A, 0x20, 0x29);
+                fg = Color.FromArgb(0xE8, 0xEA, 0xF0);
+                bd = hover ? Color.FromArgb(0x3A, 0x44, 0x55) : Color.FromArgb(0x2A, 0x33, 0x40);
+            }
+            int d = 14;
+            using (System.Drawing.Drawing2D.GraphicsPath path = new System.Drawing.Drawing2D.GraphicsPath())
+            {
+                path.AddArc(r.X, r.Y, d, d, 180, 90);
+                path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+                path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+                path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+                path.CloseFigure();
+                using (SolidBrush b = new SolidBrush(bg)) g.FillPath(b, path);
+                using (Pen pen = new Pen(bd)) g.DrawPath(pen, path);
+            }
+            Font f2 = FitFont();
+            TextRenderer.DrawText(g, Text, f2, r, fg,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            if (!object.ReferenceEquals(f2, Font)) f2.Dispose();
+        }
+    }
     class CardPanel : Panel
     {
-        public Color BorderColor = Color.FromArgb(46, 46, 58);
-        public Color FillColor = Color.FromArgb(31, 31, 40);
+        public Color BorderColor = Color.FromArgb(0x2A, 0x33, 0x40);
+        public Color FillColor = Color.FromArgb(0x16, 0x1B, 0x23);
         public int Radius = 10;
 
         public CardPanel()
@@ -982,12 +1215,12 @@ namespace PbeFix
     class MainForm : Form
     {
         // 配色
-        static readonly Color C_BG = Color.FromArgb(22, 22, 28);
-        static readonly Color C_CARD = Color.FromArgb(31, 31, 40);
-        static readonly Color C_BORDER = Color.FromArgb(46, 46, 58);
-        static readonly Color C_TEXT = Color.FromArgb(232, 232, 240);
-        static readonly Color C_SUB = Color.FromArgb(139, 139, 156);
-        static readonly Color C_ACCENT = Color.FromArgb(76, 141, 255);
+        static readonly Color C_BG = Color.FromArgb(0x0E, 0x11, 0x16);
+        static readonly Color C_CARD = Color.FromArgb(0x16, 0x1B, 0x23);
+        static readonly Color C_BORDER = Color.FromArgb(0x2A, 0x33, 0x40);
+        static readonly Color C_TEXT = Color.FromArgb(0xE8, 0xEA, 0xF0);
+        static readonly Color C_SUB = Color.FromArgb(0x8B, 0x8B, 0x9C);
+        static readonly Color C_ACCENT = Color.FromArgb(0x3B, 0x82, 0xF6);
         static readonly Color C_OK = Color.FromArgb(61, 214, 140);
         static readonly Color C_WARN = Color.FromArgb(245, 166, 35);
         static readonly Color C_ERR = Color.FromArgb(240, 91, 91);
@@ -1002,9 +1235,15 @@ namespace PbeFix
         Label lblPbe;
         Label lblSource;
         ListView lvProcs;
+        Label lblEmpty;
         RichTextBox rtbLog;
-        ProgressBar pgb;
-        Button btnScan, btnFix, btnBrowse, btnLog;
+        MiniBar pgb;
+        RoundBtn btnScan, btnFix, btnBrowse, btnLog;
+        Form advHost;
+        FixLogHost fixLog;
+        Panel content;
+        RoundBtn advBtn;
+        bool embedded;
         CheckBox chkDeep, chkCrash, chkLaunch;
 
         public MainForm()
@@ -1022,156 +1261,232 @@ namespace PbeFix
         void InitializeUi()
         {
             Text = "PBE 卡更新修复";
-            ClientSize = new Size(940, 730);
+            ClientSize = new Size(900, 288);
             BackColor = C_BG;
             Font = new Font("Microsoft YaHei UI", 9F);
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
 
             // 标题
-            var lblTitle = new Label
-            {
-                Text = "PBE 卡更新修复",
-                Font = new Font("Microsoft YaHei UI", 19F, FontStyle.Bold),
-                ForeColor = C_TEXT,
-                Location = new Point(28, 20),
-                AutoSize = true
-            };
-            Controls.Add(lblTitle);
-
-            var lblSub = new Label
-            {
-                Text = "独立单文件版 · 强制清空旧实例 · 清理 lockfile · 等待客户端真正就绪",
-                Font = new Font("Microsoft YaHei UI", 9F),
-                ForeColor = C_SUB,
-                Location = new Point(30, 58),
-                AutoSize = true
-            };
-            Controls.Add(lblSub);
+            // 标题由外壳统一提供（单页模式，不再单独画 logo 与副标题）
 
             // 状态徽标
             lblStatus = new Label
             {
                 Text = "准备中",
-                Font = new Font("Microsoft YaHei UI", 10F, FontStyle.Bold),
+                Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold),
                 ForeColor = C_SUB,
-                Location = new Point(742, 28),
-                Size = new Size(170, 24),
-                TextAlign = ContentAlignment.MiddleRight
+                Location = new Point(572, 134),
+                Size = new Size(340, 26),
+                TextAlign = ContentAlignment.MiddleLeft
             };
             Controls.Add(lblStatus);
 
             // 路径卡片
-            var cardPath = new CardPanel { Location = new Point(28, 92), Size = new Size(884, 96) };
+            var cardPath = new CardPanel { Location = new Point(24, 0), Size = new Size(340, 120) };
             Controls.Add(cardPath);
 
-            cardPath.Controls.Add(MakeCaption("Riot Client", 18, 14));
-            lblRiot = MakeValue("检测中…", 18, 34, 700);
+            cardPath.Controls.Add(MakeField("Riot Client", 14, 8));
+            lblRiot = MakeValue("检测中…", 14, 26, 312);
             cardPath.Controls.Add(lblRiot);
 
-            cardPath.Controls.Add(MakeCaption("PBE 游戏目录", 18, 58));
-            lblPbe = MakeValue("检测中…", 18, 76, 700);
+            cardPath.Controls.Add(MakeField("PBE 游戏目录", 14, 52));
+            lblPbe = MakeValue("检测中…", 14, 70, 312);
             cardPath.Controls.Add(lblPbe);
 
             lblSource = new Label
             {
                 Text = "",
                 ForeColor = C_SUB,
-                Font = new Font("Microsoft YaHei UI", 8F),
-                Location = new Point(736, 14),
-                Size = new Size(130, 20),
-                TextAlign = ContentAlignment.MiddleRight
+                Font = new Font("Microsoft YaHei UI", 8.5F),
+                Location = new Point(14, 94),
+                Size = new Size(312, 16),
+                TextAlign = ContentAlignment.MiddleLeft
             };
             cardPath.Controls.Add(lblSource);
 
             // 进程卡片
-            var cardProc = new CardPanel { Location = new Point(28, 200), Size = new Size(884, 168) };
+            var cardProc = new CardPanel { Location = new Point(376, 0), Size = new Size(500, 120) };
             Controls.Add(cardProc);
 
-            var lblProcCap = MakeCaption("当前客户端进程", 18, 12);
+            var lblProcCap = MakeCaption("当前客户端进程", 14, 8);
             cardProc.Controls.Add(lblProcCap);
 
             lvProcs = new ListView
             {
-                Location = new Point(18, 38),
-                Size = new Size(848, 116),
+                Location = new Point(14, 30),
+                Size = new Size(472, 80),
                 View = View.Details,
                 FullRowSelect = true,
                 GridLines = false,
+                Scrollable = false,
                 BorderStyle = BorderStyle.None,
-                BackColor = Color.FromArgb(24, 24, 31),
+                BackColor = Color.FromArgb(0x0B, 0x0D, 0x12),
                 ForeColor = C_TEXT,
                 Font = new Font("Consolas", 9F),
                 HeaderStyle = ColumnHeaderStyle.Nonclickable
             };
-            lvProcs.Columns.Add("进程", 210);
-            lvProcs.Columns.Add("PID", 80);
-            lvProcs.Columns.Add("路径", 550);
+            lvProcs.Columns.Add("进程", 150);
+            lvProcs.Columns.Add("PID", 56);
+            lvProcs.Columns.Add("路径", 262);
             lvProcs.OwnerDraw = true;
             lvProcs.DrawColumnHeader += LvDrawHeader;
             lvProcs.DrawItem += (s, e) => { };
             lvProcs.DrawSubItem += LvDrawSubItem;
             cardProc.Controls.Add(lvProcs);
 
+            lblEmpty = new Label();
+            lblEmpty.Text = "当前没有 Riot Client / PBE 相关进程在运行";
+            lblEmpty.ForeColor = C_SUB;
+            lblEmpty.Font = new Font("Microsoft YaHei UI", 9F);
+            lblEmpty.TextAlign = ContentAlignment.MiddleCenter;
+            lblEmpty.BackColor = lvProcs.BackColor;
+            lblEmpty.Bounds = new Rectangle(lvProcs.Left, lvProcs.Top + 26, lvProcs.Width, lvProcs.Height - 26);
+            lblEmpty.Visible = false;
+            cardProc.Controls.Add(lblEmpty);
+
             // 按钮区
-            btnScan = MakeButton("重新检测", 28, 384, 116, false);
+            btnScan = MakeButton("检测路径与进程", 24, 128, 140, false);
             btnScan.Click += (s, e) => ThreadPool.QueueUserWorkItem(_ => DoScan());
 
-            btnFix = MakeButton("一键修复", 156, 384, 148, true);
+            btnFix = MakeButton("一键修复更新卡死", 172, 128, 168, true);
             btnFix.Click += (s, e) => StartFix();
 
-            btnBrowse = MakeButton("指定路径…", 316, 384, 116, false);
+            btnBrowse = MakeButton("手动指定路径", 348, 128, 112, false);
             btnBrowse.Click += (s, e) => BrowsePath();
 
-            btnLog = MakeButton("打开日志", 444, 384, 108, false);
+            btnLog = MakeButton("查看日志", 468, 128, 92, false);
             btnLog.Click += (s, e) => OpenLogFolder();
 
             Controls.Add(btnScan); Controls.Add(btnFix);
             Controls.Add(btnBrowse); Controls.Add(btnLog);
 
-            // 选项
-            chkLaunch = MakeCheck("修复后自动启动客户端", 588, 386, true);
-            chkCrash = MakeCheck("清理崩溃残留", 588, 408, false);
-            chkDeep = MakeCheck("深度重置网络栈", 748, 408, false);
-            Controls.Add(chkLaunch); Controls.Add(chkCrash); Controls.Add(chkDeep);
+            // 少用的选项收进「高级」菜单，主界面只留常用操作
+            BuildAdvanced();
+
+            BuildContentHost();
 
             // 进度
-            pgb = new ProgressBar
+            pgb = new MiniBar
             {
-                Location = new Point(28, 448),
-                Size = new Size(884, 6),
-                Style = ProgressBarStyle.Continuous,
+                Location = new Point(24, 170),
+                Size = new Size(852, 6),
                 Value = 0
             };
             Controls.Add(pgb);
 
-            // 日志卡片
-            var cardLog = new CardPanel { Location = new Point(28, 468), Size = new Size(884, 238) };
-            Controls.Add(cardLog);
+            // 日志改为独立小窗，从「高级」菜单打开，主界面不再常驻日志区
+            fixLog = new FixLogHost("运行日志 · PBE 卡更新修复");
+            rtbLog = fixLog.Log;
 
-            cardLog.Controls.Add(MakeCaption("执行日志", 18, 10));
-
-            rtbLog = new RichTextBox
-            {
-                Location = new Point(16, 34),
-                Size = new Size(852, 192),
-                BackColor = Color.FromArgb(18, 18, 24),
-                ForeColor = Color.FromArgb(200, 200, 214),
-                BorderStyle = BorderStyle.None,
-                Font = new Font("Consolas", 9F),
-                ReadOnly = true,
-                ScrollBars = RichTextBoxScrollBars.Vertical,
-                DetectUrls = false
-            };
-            cardLog.Controls.Add(rtbLog);
-
-            AppendLog(DateTime.Now, LogLevel.Info, "就绪。点击“一键修复”开始。日志目录: " + (log.LogFile ?? "不可用"));
+            AppendLog(DateTime.Now, LogLevel.Info, "就绪。主界面点「一键修复更新卡死」开始。日志目录: " + (log.LogFile ?? "不可用"));
         }
 
+        void BuildContentHost()
+        {
+            content = new Panel();
+            content.Bounds = new Rectangle(0, 68, 900, 192);
+            content.BackColor = C_BG;
+            Controls.Add(content);
+
+            var moves = new System.Collections.Generic.List<Control>();
+            foreach (Control c in Controls) if (c != content && c != advBtn) moves.Add(c);
+            foreach (var c in moves) { Controls.Remove(c); content.Controls.Add(c); }
+            SetEmbedded(false);
+        }
+
+        public void SetEmbedded(bool emb)
+        {
+            embedded = emb;
+            if (advBtn != null) advBtn.Visible = !emb;
+            if (content == null) return;
+            content.Top = emb ? 0 : 68;
+            ClientSize = new Size(900, emb ? 192 : 260);
+        }
+
+        public void OpenAdv()
+        {
+            try { advHost.Show(); advHost.BringToFront(); } catch (ObjectDisposedException) { }
+        }
+
+        public void OpenLog()
+        {
+#if FIXER
+            EnsureLog();
+            fixLog.Show();
+            fixLog.BringToFront();
+#else
+            PbeToolkit.LogHub.ShowHost();
+#endif
+        }
+        // 少用的修复选项 + 日志入口，都收进「高级」菜单
+        void BuildAdvanced()
+        {
+            advHost = new Form();
+            advHost.Text = "高级设置 · 卡更新修复";
+            advHost.ClientSize = new Size(420, 190);
+            advHost.BackColor = C_BG;
+            advHost.ForeColor = C_TEXT;
+            advHost.Font = new Font("Microsoft YaHei UI", 9F);
+            advHost.FormBorderStyle = FormBorderStyle.FixedToolWindow;
+            advHost.MaximizeBox = false;
+            advHost.MinimizeBox = false;
+            advHost.ShowInTaskbar = false;
+            advHost.StartPosition = FormStartPosition.CenterScreen;
+            advHost.FormClosing += (s, e) =>
+            {
+                if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; ((Form)s).Hide(); }
+            };
+
+
+            chkLaunch = MakeCheck("修复完成后自动启动客户端", 18, 42, true);
+            advHost.Controls.Add(chkLaunch);
+
+            chkCrash = MakeCheck("清理崩溃残留文件", 18, 72, false);
+            advHost.Controls.Add(chkCrash);
+
+            chkDeep = MakeCheck("深度重置网络栈（较慢）", 18, 102, false);
+            advHost.Controls.Add(chkDeep);
+
+            advBtn = new RoundBtn();
+            advBtn.Text = "高级 ▾";
+            advBtn.Bounds = new Rectangle(770, 24, 106, 30);
+            advBtn.Surface = C_BG;
+            advBtn.Font = new Font("Microsoft YaHei UI", 9F);
+            advBtn.Click += (s, e) => ShowAdvMenu(advBtn);
+            Controls.Add(advBtn);
+            advBtn.BringToFront();
+        }
+
+        void ShowAdvMenu(Control anchor)
+        {
+            Color hi = Color.FromArgb(0x1D, 0x24, 0x2E);
+            ContextMenuStrip m = new ContextMenuStrip();
+            m.Renderer = new ToolStripProfessionalRenderer(new FixMenuColors());
+            m.BackColor = hi;
+            m.ForeColor = C_TEXT;
+            m.ShowImageMargin = false;
+            m.Font = new Font("Microsoft YaHei UI", 9F);
+
+            ToolStripMenuItem a = new ToolStripMenuItem("高级设置");
+            a.ForeColor = C_TEXT; a.BackColor = hi;
+            a.Click += (s, e) =>
+            {
+                try { advHost.Show(); advHost.BringToFront(); } catch (ObjectDisposedException) { }
+            };
+            m.Items.Add(a);
+
+            ToolStripMenuItem b = new ToolStripMenuItem("运行日志");
+            b.ForeColor = C_TEXT; b.BackColor = hi;
+            b.Click += (s, e) => OpenLog();
+            m.Items.Add(b);
+
+            m.Show(anchor, new Point(0, anchor.Height + 2));
+        }
         // 深色表头 / 行绘制
         void LvDrawHeader(object sender, DrawListViewColumnHeaderEventArgs e)
         {
-            using (var b = new SolidBrush(Color.FromArgb(38, 38, 48)))
+            using (var b = new SolidBrush(Color.FromArgb(0x1D, 0x24, 0x2E)))
                 e.Graphics.FillRectangle(b, e.Bounds);
             using (var pen = new Pen(C_BORDER))
                 e.Graphics.DrawLine(pen, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
@@ -1179,14 +1494,14 @@ namespace PbeFix
             var f = new Font("Microsoft YaHei UI", 8.5F, FontStyle.Bold);
             var r = new Rectangle(e.Bounds.X + 6, e.Bounds.Y, e.Bounds.Width - 8, e.Bounds.Height);
             TextRenderer.DrawText(e.Graphics, e.Header.Text, f, r,
-                Color.FromArgb(168, 168, 184),
+                Color.FromArgb(0x8B, 0x8B, 0x9C),
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding);
             f.Dispose();
         }
 
         void LvDrawSubItem(object sender, DrawListViewSubItemEventArgs e)
         {
-            Color bg = (e.ItemIndex % 2 == 0) ? Color.FromArgb(24, 24, 31) : Color.FromArgb(28, 28, 36);
+            Color bg = (e.ItemIndex % 2 == 0) ? Color.FromArgb(0x0B, 0x0D, 0x12) : Color.FromArgb(0x1D, 0x24, 0x2E);
             bool selected = e.Item.Selected;
             if (selected) bg = Color.FromArgb(40, 62, 96);
 
@@ -1214,13 +1529,27 @@ namespace PbeFix
             catch { }
         }
 
+        // 卡片标题：与另两页同一套（10pt 加粗、主文字色）
         Label MakeCaption(string text, int x, int y)
         {
             return new Label
             {
                 Text = text,
+                ForeColor = C_TEXT,
+                Font = new Font("Microsoft YaHei UI", 10F, FontStyle.Bold),
+                Location = new Point(x, y),
+                AutoSize = true
+            };
+        }
+
+        // 字段名：小号灰色，和标题拉开层级
+        Label MakeField(string text, int x, int y)
+        {
+            return new Label
+            {
+                Text = text,
                 ForeColor = C_SUB,
-                Font = new Font("Microsoft YaHei UI", 8F),
+                Font = new Font("Microsoft YaHei UI", 8.5F),
                 Location = new Point(x, y),
                 AutoSize = true
             };
@@ -1232,55 +1561,70 @@ namespace PbeFix
             {
                 Text = text,
                 ForeColor = C_TEXT,
-                Font = new Font("Consolas", 9.5F),
+                Font = new Font("Consolas", 9F),
                 Location = new Point(x, y),
                 Size = new Size(w, 20),
                 AutoEllipsis = true
             };
         }
 
-        Button MakeButton(string text, int x, int y, int w, bool primary)
+        // 圆角按钮：与语言切换页同一套（半径 7、hover 变色、主按钮蓝底白字）
+        RoundBtn MakeButton(string text, int x, int y, int w, bool primary)
         {
-            var b = new Button
-            {
-                Text = text,
-                Location = new Point(x, y),
-                Size = new Size(w, 38),
-                FlatStyle = FlatStyle.Flat,
-                Font = new Font("Microsoft YaHei UI", 9.5F, primary ? FontStyle.Bold : FontStyle.Regular),
-                ForeColor = primary ? Color.White : C_TEXT,
-                BackColor = primary ? C_ACCENT : Color.FromArgb(38, 38, 48),
-                Cursor = Cursors.Hand
-            };
-            b.FlatAppearance.BorderSize = primary ? 0 : 1;
-            b.FlatAppearance.BorderColor = C_BORDER;
-            b.FlatAppearance.MouseOverBackColor = primary ? Color.FromArgb(94, 155, 255) : Color.FromArgb(48, 48, 60);
+            RoundBtn b = new RoundBtn();
+            b.Text = text;
+            b.Bounds = new Rectangle(x, y, w, 32);
+            b.Primary = primary;
+            b.Surface = C_BG;
             return b;
         }
-
         CheckBox MakeCheck(string text, int x, int y, bool chk)
         {
-            return new CheckBox
+            return new DarkChk { Text = text, Location = new Point(x, y), Checked = chk };
+        }
+
+        // 把三个开关交给统一的高级设置窗（合并版只有一个入口）
+        public int MountAdvanced(Control host)
+        {
+            Control[] arr = new Control[] { chkLaunch, chkCrash, chkDeep };
+            int n = 0;
+            foreach (Control c in arr)
             {
-                Text = text,
-                Location = new Point(x, y),
-                AutoSize = true,
-                ForeColor = C_SUB,
-                Font = new Font("Microsoft YaHei UI", 8.5F),
-                Checked = chk
-            };
+                if (c == null) continue;
+                host.Controls.Add(c);
+                c.Location = new Point(18, 40 + n * 28);
+                c.Width = 420;
+                c.Height = 24;
+                c.BackColor = Color.FromArgb(0x16, 0x1B, 0x23);
+                n++;
+            }
+            return 40 + n * 28;
         }
 
         // ---------------- 日志 ----------------
         void AppendLog(DateTime t, LogLevel lv, string msg)
         {
+#if !FIXER
+            string tag0 = "·";
+            Color c0 = Color.FromArgb(0xB6, 0xC2, 0xD4);
+            switch (lv)
+            {
+                case LogLevel.Ok: c0 = C_OK; tag0 = "√"; break;
+                case LogLevel.Warn: c0 = C_WARN; tag0 = "!"; break;
+                case LogLevel.Err: c0 = C_ERR; tag0 = "×"; break;
+                case LogLevel.Step: c0 = C_ACCENT; tag0 = ">"; break;
+            }
+            PbeToolkit.LogHub.Write("修复", tag0 + " " + msg, c0);
+            return;
+#endif
+            EnsureLog();
             if (InvokeRequired)
             {
                 try { BeginInvoke(new Action<DateTime, LogLevel, string>(AppendLog), t, lv, msg); } catch { }
                 return;
             }
 
-            Color c = Color.FromArgb(200, 200, 214);
+            Color c = Color.FromArgb(0xB6, 0xC2, 0xD4);
             string tag = "·";
             switch (lv)
             {
@@ -1288,17 +1632,31 @@ namespace PbeFix
                 case LogLevel.Warn: c = C_WARN; tag = "!"; break;
                 case LogLevel.Err: c = C_ERR; tag = "×"; break;
                 case LogLevel.Step: c = C_ACCENT; tag = ">"; break;
-                default: c = Color.FromArgb(190, 190, 205); tag = "·"; break;
+                default: c = Color.FromArgb(0xB6, 0xC2, 0xD4); tag = "·"; break;
             }
 
             rtbLog.SelectionStart = rtbLog.TextLength;
             rtbLog.SelectionLength = 0;
-            rtbLog.SelectionColor = Color.FromArgb(110, 110, 126);
+            rtbLog.SelectionColor = Color.FromArgb(0x6B, 0x72, 0x80);
             rtbLog.AppendText(t.ToString("HH:mm:ss") + " ");
             rtbLog.SelectionColor = c;
             rtbLog.AppendText(tag + " " + msg + "\r\n");
             rtbLog.SelectionColor = rtbLog.ForeColor;
             rtbLog.ScrollToCaret();
+            try { logRtf = rtbLog.Rtf; } catch { }
+        }
+
+        string logRtf;
+
+        void EnsureLog()
+        {
+            if (fixLog != null && !fixLog.IsDisposed && rtbLog != null && !rtbLog.IsDisposed) return;
+            fixLog = new FixLogHost("运行日志 · PBE 卡更新修复");
+            rtbLog = fixLog.Log;
+            if (!string.IsNullOrEmpty(logRtf))
+            {
+                try { rtbLog.Rtf = logRtf; } catch { }
+            }
         }
 
         // ---------------- 检测 ----------------
@@ -1348,7 +1706,7 @@ namespace PbeFix
                 lblPbe.ForeColor = C_ERR;
             }
 
-            lblSource.Text = paths != null ? paths.Source : "";
+            lblSource.Text = paths != null ? "来源：" + paths.Source : "";
 
             lvProcs.BeginUpdate();
             lvProcs.Items.Clear();
@@ -1364,14 +1722,22 @@ namespace PbeFix
             lvProcs.EndUpdate();
 
             if (procs.Count == 0)
-                SetStatus("客户端未运行", C_SUB);
-            else if (paths != null && paths.Valid)
             {
-                int svc = procs.Count(x => x.Name.Equals("RiotClientServices", StringComparison.OrdinalIgnoreCase));
-                if (svc > 1) SetStatus("检测到 " + svc + " 个实例并存", C_ERR);
-                else SetStatus("运行中 " + procs.Count + " 个进程", C_OK);
+                lblEmpty.BringToFront();
+                lblEmpty.Visible = true;
+                SetStatus("客户端未运行", C_SUB);
             }
-            else SetStatus("运行中 " + procs.Count + " 个进程", C_WARN);
+            else
+            {
+                lblEmpty.Visible = false;
+                if (paths != null && paths.Valid)
+                {
+                    int svc = procs.Count(x => x.Name.Equals("RiotClientServices", StringComparison.OrdinalIgnoreCase));
+                    if (svc > 1) SetStatus("检测到 " + svc + " 个实例并存", C_ERR);
+                    else SetStatus("运行中 " + procs.Count + " 个进程", C_OK);
+                }
+                else SetStatus("运行中 " + procs.Count + " 个进程", C_WARN);
+            }
 
             SetBusy(false);
         }
@@ -1512,7 +1878,7 @@ namespace PbeFix
             btnFix.Enabled = !busy;
             btnScan.Enabled = !busy;
             btnBrowse.Enabled = !busy;
-            btnFix.Text = busy ? "处理中…" : "一键修复";
+            btnFix.Text = busy ? "处理中…" : "一键修复更新卡死";
         }
     }
 }

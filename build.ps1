@@ -1,7 +1,6 @@
 <#
 .SYNOPSIS
-    Build the LoL PBE Toolkit binaries: two v1 standalone tools, the v2 combined shell,
-    and the v3 combined shell with the downloader tab.
+    Build the two LoL PBE Toolkit tools.
 
 .DESCRIPTION
     Uses the csc.exe bundled with .NET Framework, so no Visual Studio or .NET SDK is required.
@@ -10,7 +9,7 @@
     painted on it, then wrapping the bitmaps into a multi-size .ico. The repository therefore
     carries no binary icon file and the icon stays reproducible from source.
 
-    Output goes to dist\, together with ASCII-named copies for GitHub release assets.
+    Output goes to dist\.
 
 .NOTES
     This script is intentionally pure ASCII. Windows PowerShell 5.1 reads a BOM-less
@@ -161,6 +160,24 @@ $iconKb = [math]::Round((Get-Item -LiteralPath $iconPath).Length / 1KB, 1)
 Write-Host "    done: $iconPath ($iconKb KB)" -ForegroundColor Green
 
 # ------------------------------------------------------------------
+#  Version resource: emit a small ASCII source file from VERSION so the
+#  compiled exe reports the same number under Properties -> Details
+# ------------------------------------------------------------------
+$verFile = Join-Path $PSScriptRoot 'VERSION'
+$verText = '0.0.0'
+if (Test-Path -LiteralPath $verFile) {
+    $verText = (Get-Content -LiteralPath $verFile -Raw).Trim()
+}
+$verParts = @($verText.Split('.'))
+while ($verParts.Count -lt 3) { $verParts += '0' }
+$ver4 = ($verParts[0..2] -join '.') + '.0'
+
+$verSrc = Join-Path $OutDir '_ver.cs'
+$verCode = "using System.Reflection;`r`n" + "[assembly: AssemblyVersion(`"$ver4`")]`r`n" + "[assembly: AssemblyFileVersion(`"$ver4`")]`r`n" + "[assembly: AssemblyInformationalVersion(`"$verText`")]`r`n"
+[System.IO.File]::WriteAllText($verSrc, $verCode, (New-Object System.Text.ASCIIEncoding))
+Write-Host "    version resource: $verText ($ver4)" -ForegroundColor DarkGray
+
+# ------------------------------------------------------------------
 #  Compiler invocation
 # ------------------------------------------------------------------
 $refs = @(
@@ -205,6 +222,11 @@ function Build-Tool {
     $target = Join-Path $OutDir $OutName
     $cscArgs += "/out:$target"
     $cscArgs += $refs
+    # Version resource: fixed captions + version number generated from VERSION
+    $aiSrc = Join-Path $PSScriptRoot 'src\AssemblyInfo.cs'
+    if (Test-Path -LiteralPath $aiSrc) { $cscArgs += $aiSrc }
+    $verSrc2 = Join-Path $OutDir '_ver.cs'
+    if (Test-Path -LiteralPath $verSrc2) { $cscArgs += $verSrc2 }
 
     foreach ($s in $Sources) {
         $path = Join-Path $SrcDir $s
@@ -239,12 +261,14 @@ function Build-Tool {
 Build-Tool -DisplayName 'PBE Locale Switcher' `
     -SrcDir (Join-Path $PSScriptRoot 'src\LocaleSwitcher') `
     -OutName $nameLocale `
-    -Sources @('PbeLocaleTool.cs', 'PathDetector.cs')
+    -Sources @('PbeLocaleTool.cs', 'PathDetector.cs') `
+    -Defines @('LOCALE')
 
 Build-Tool -DisplayName 'PBE Update Fixer' `
     -SrcDir (Join-Path $PSScriptRoot 'src\UpdateFixer') `
     -OutName $nameFixer `
-    -Sources @('PbeFixer.cs')
+    -Sources @('PbeFixer.cs') `
+    -Defines @('FIXER')
 
 # Combined build: one exe carrying both tools behind two tabs.
 # The two standalone modules are compiled in unchanged, /main picks this shell.
@@ -254,7 +278,7 @@ $fixSrc = Join-Path $PSScriptRoot 'src\UpdateFixer'
 Build-Tool -DisplayName 'PBE Toolkit (combined)' `
     -SrcDir (Join-Path $PSScriptRoot 'src\Combined') `
     -OutName $nameTools `
-    -Sources @('PbeToolkit.cs') `
+    -Sources @('PbeToolkit.cs', 'LogHub.cs') `
     -ExtraSources @(
         (Join-Path $localeSrc 'PbeLocaleTool.cs'),
         (Join-Path $localeSrc 'PathDetector.cs'),
@@ -266,14 +290,14 @@ Build-Tool -DisplayName 'PBE Toolkit (combined)' `
 Build-Tool -DisplayName 'PBE Toolkit Pro (combined + downloader)' `
     -SrcDir (Join-Path $PSScriptRoot 'src\Combined') `
     -OutName $nameToolsV3 `
-    -Sources @('PbeToolkit.cs', 'Downloader.cs') `
+    -Sources @('PbeToolkit.cs', 'Downloader.cs', 'LogHub.cs') `
     -ExtraSources @(
         (Join-Path $localeSrc 'PbeLocaleTool.cs'),
         (Join-Path $localeSrc 'PathDetector.cs'),
         (Join-Path $fixSrc 'PbeFixer.cs')
     ) `
     -MainClass 'PbeToolkit.Program' `
-    -Defines @('WITH_DOWNLOADER')
+    -Defines @('TOOLKIT_PRO', 'WITH_DOWNLOADER')
 
 # Release assets are uploaded by CI, and GitHub rewrites non-ASCII asset names,
 # so keep an ASCII-named copy of every binary next to the localized one.
