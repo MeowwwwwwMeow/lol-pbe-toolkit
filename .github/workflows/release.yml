@@ -26,6 +26,7 @@ jobs:
           "=== diagnose ===" | Set-Content -LiteralPath $log
           "OS: $([System.Environment]::OSVersion.VersionString)" | Add-Content -LiteralPath $log
           "pwsh: $($PSVersionTable.PSVersion)" | Add-Content -LiteralPath $log
+          "repo: $env:GITHUB_REPOSITORY" | Add-Content -LiteralPath $log
           $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
           "csc exists: $(Test-Path -LiteralPath $csc)" | Add-Content -LiteralPath $log
           try {
@@ -36,6 +37,7 @@ jobs:
           }
           $gh = Get-Command gh -ErrorAction SilentlyContinue
           "gh: $($gh.Source)" | Add-Content -LiteralPath $log
+          "gh version: $(gh --version 2>&1 | Select-Object -First 1)" | Add-Content -LiteralPath $log
           Get-Content -LiteralPath $log
 
       - name: Build
@@ -77,6 +79,7 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             "removing existing release $tag" | Add-Content -LiteralPath $log
             gh release delete $tag --yes --cleanup-tag *>&1 | Tee-Object -FilePath $log -Append
+            Start-Sleep -Seconds 4
           }
 
           $files = @(Get-ChildItem dist\*.exe | ForEach-Object { $_.FullName })
@@ -84,13 +87,33 @@ jobs:
             "ERROR: no exe produced" | Add-Content -LiteralPath $log
             exit 1
           }
-          "uploading $($files.Count) file(s)" | Add-Content -LiteralPath $log
 
-          gh release create $tag --title $tag --notes $notes @files *>&1 | Tee-Object -FilePath $log -Append
+          gh release create $tag --title $tag --notes $notes *>&1 | Tee-Object -FilePath $log -Append
           if ($LASTEXITCODE -ne 0) {
             "ERROR: gh release create exited $LASTEXITCODE" | Add-Content -LiteralPath $log
             exit 1
           }
+          "release created, waiting for it to settle" | Add-Content -LiteralPath $log
+          Start-Sleep -Seconds 6
+
+          gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" --jq '.id' *>&1 | Tee-Object -FilePath $log -Append
+
+          $failed = $false
+          foreach ($f in $files) {
+            $name = Split-Path -Leaf $f
+            $done = $false
+            for ($i = 1; $i -le 4; $i++) {
+              "upload attempt $i for $name" | Add-Content -LiteralPath $log
+              gh release upload $tag $f --clobber *>&1 | Tee-Object -FilePath $log -Append
+              if ($LASTEXITCODE -eq 0) { $done = $true; break }
+              Start-Sleep -Seconds 8
+            }
+            if (-not $done) { "ERROR: failed to upload $name" | Add-Content -LiteralPath $log; $failed = $true }
+          }
+          if ($failed) { exit 1 }
+
+          $assets = gh release view $tag --json assets --jq '.assets[].name' 2>&1
+          "assets: $assets" | Add-Content -LiteralPath $log
           "published $tag" | Add-Content -LiteralPath $log
 
       - name: Save log
