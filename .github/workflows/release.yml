@@ -22,44 +22,86 @@ jobs:
         id: version
         shell: pwsh
         run: |
-          $v = (Get-Content -LiteralPath VERSION -Raw).Trim()
-          if ([string]::IsNullOrEmpty($v)) { throw "VERSION file is empty" }
-          "value=$v" >> $env:GITHUB_OUTPUT
-          "tag=v$v" >> $env:GITHUB_OUTPUT
-          Write-Host "Release tag will be v$v"
+          $ErrorActionPreference = 'Stop'
+          try {
+            $raw = Get-Content -LiteralPath 'VERSION' -Raw -ErrorAction Stop
+            Write-Host "VERSION raw: [$raw]"
+            $v = ''
+            if ($null -ne $raw) { $v = $raw.Trim() }
+            if ([string]::IsNullOrEmpty($v)) { throw 'VERSION file is empty' }
+            Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "value=$v"
+            Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "tag=v$v"
+            Write-Host "Release tag will be v$v"
+          } catch {
+            Write-Host "::error::Read version failed: $($_.Exception.Message)"
+            throw
+          }
 
       - name: Build
         shell: pwsh
         run: |
-          ./build.ps1
+          $ErrorActionPreference = 'Stop'
+          Write-Host "csc exists: $(Test-Path "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe")"
+          Write-Host "pwsh version: $($PSVersionTable.PSVersion)"
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error::build.ps1 exited with code $LASTEXITCODE"
+            exit 1
+          }
 
       - name: List artifacts
         shell: pwsh
         run: |
+          if (-not (Test-Path dist)) {
+            Write-Host "::error::dist directory not found"
+            exit 1
+          }
           Get-ChildItem dist -File | ForEach-Object {
             "{0}  ({1} bytes)" -f $_.Name, $_.Length
           }
 
-      - name: Create or update release
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: pbe-toolkit-exe
+          path: dist/*.exe
+          if-no-files-found: error
+
+      - name: Create release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          $ErrorActionPreference = 'Continue'
           $tag = "${{ steps.version.outputs.tag }}"
+          Write-Host "Publishing $tag"
+
           $notes = "单文件免安装版本，内置管理员提权清单，双击即运行。`n`n" +
                    "- **PBE 语言切换器** — 通过客户端自身配置切换界面语言，改前自动备份，可一键还原`n" +
                    "- **PBE 卡更新修复** — 清理残留进程与 lockfile，重启客户端并确认真正就绪`n`n" +
                    "系统要求：Windows 10/11 64 位，自带 .NET Framework 4.8。`n`n" +
                    "这些二进制由本仓库源码编译产出，构建流程见 ``.github/workflows/release.yml``。"
 
-          $existing = gh release view $tag 2>$null
-          if ($LASTEXITCODE -eq 0 -and $existing) {
+          gh release view $tag 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
             Write-Host "Release $tag already exists, removing it first"
             gh release delete $tag --yes --cleanup-tag
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "::error::failed to delete existing release $tag"
+              exit 1
+            }
           }
 
-          $files = Get-ChildItem dist\*.exe | ForEach-Object { $_.FullName }
-          if (-not $files) { throw "No exe produced, aborting" }
+          $files = @(Get-ChildItem dist\*.exe | ForEach-Object { $_.FullName })
+          if ($files.Count -eq 0) {
+            Write-Host "::error::no exe produced, aborting"
+            exit 1
+          }
+          Write-Host "Uploading $($files.Count) file(s)"
 
-          gh release create $tag --title $tag --notes $notes $files
+          gh release create $tag --title $tag --notes $notes @files
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error::gh release create failed with exit code $LASTEXITCODE"
+            exit 1
+          }
           Write-Host "Release $tag published"
