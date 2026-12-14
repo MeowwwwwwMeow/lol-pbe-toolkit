@@ -8,14 +8,16 @@
 
 | 工具 | 解决的问题 | 体积 |
 |---|---|---|
-| **PBE 语言切换器** | 客户端界面语言不是中文，想切回中文（或其他语言），且能一键还原 | 52 KB |
+| **PBE 语言切换器** | 客户端界面语言不是中文，想切回中文（或其他语言），且能一键还原 | 53 KB |
 | **PBE 卡更新修复** | 客户端卡在"正在计算"、更新进度不动、或登录一直转圈 | 50 KB |
 
 两个程序都内置 `requireAdministrator` 清单，双击即提权运行，不需要额外安装、不写注册表、不装服务、不设开机自启、不常驻后台。
 
 ## 下载
 
-不想自己编译的话，直接去 [Releases](https://github.com/MeowwwwwwMeow/lol-pbe-toolkit/releases) 下载现成的 exe。每次修改 `VERSION` 文件，GitHub Actions 就会重新编译并发布一版，附件由本仓库源码构建而成。
+不想自己编译的话，直接去 [Releases](https://github.com/MeowwwwwwMeow/lol-pbe-toolkit/releases) 下载最新的 `lol-pbe-toolkit-vX.Y.Z.zip`，解压后就是两个带图标的 exe。
+
+每次改动 `VERSION` 文件，GitHub Actions 就会重新编译并发布一版，附件由本仓库源码构建产出，不存放任何手工上传的二进制。
 
 ---
 
@@ -155,6 +157,9 @@ $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 
 **Q：改完语言又变回去了？**
 客户端退出时可能重写配置。勾选"设为只读"选项，或者确认修改时客户端已经完全关闭。
+
+**Q：发布的 exe 和本地编译的不一样？**
+Release 里的压缩包由 GitHub Actions 在 `windows-latest` 上跑 `build.ps1` 产出，与你在本地执行同一脚本得到的结果一致（除了每次构建的时间戳）。
 
 ---
 
