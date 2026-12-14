@@ -5,6 +5,7 @@ on:
     branches: [ main ]
     paths:
       - VERSION
+      - .github/workflows/release.yml
   workflow_dispatch:
 
 permissions:
@@ -18,47 +19,35 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Read version
-        id: version
+      - name: Diagnose
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
+          $log = 'ci-log.txt'
+          "=== diagnose ===" | Set-Content -LiteralPath $log
+          "OS: $([System.Environment]::OSVersion.VersionString)" | Add-Content -LiteralPath $log
+          "pwsh: $($PSVersionTable.PSVersion)" | Add-Content -LiteralPath $log
+          $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          "csc exists: $(Test-Path -LiteralPath $csc)" | Add-Content -LiteralPath $log
           try {
-            $raw = Get-Content -LiteralPath 'VERSION' -Raw -ErrorAction Stop
-            Write-Host "VERSION raw: [$raw]"
-            $v = ''
-            if ($null -ne $raw) { $v = $raw.Trim() }
-            if ([string]::IsNullOrEmpty($v)) { throw 'VERSION file is empty' }
-            Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "value=$v"
-            Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "tag=v$v"
-            Write-Host "Release tag will be v$v"
+            Add-Type -AssemblyName System.Drawing -ErrorAction Stop
+            "System.Drawing: OK" | Add-Content -LiteralPath $log
           } catch {
-            Write-Host "::error::Read version failed: $($_.Exception.Message)"
-            throw
+            "System.Drawing: FAILED $($_.Exception.Message)" | Add-Content -LiteralPath $log
           }
+          $gh = Get-Command gh -ErrorAction SilentlyContinue
+          "gh: $($gh.Source)" | Add-Content -LiteralPath $log
+          Get-Content -LiteralPath $log
 
       - name: Build
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          Write-Host "csc exists: $(Test-Path "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe")"
-          Write-Host "pwsh version: $($PSVersionTable.PSVersion)"
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
-          if ($LASTEXITCODE -ne 0) {
-            Write-Host "::error::build.ps1 exited with code $LASTEXITCODE"
-            exit 1
-          }
-
-      - name: List artifacts
-        shell: pwsh
-        run: |
-          if (-not (Test-Path dist)) {
-            Write-Host "::error::dist directory not found"
-            exit 1
-          }
-          Get-ChildItem dist -File | ForEach-Object {
-            "{0}  ({1} bytes)" -f $_.Name, $_.Length
-          }
+          $log = 'ci-log.txt'
+          "=== build ===" | Add-Content -LiteralPath $log
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 *>&1 | Tee-Object -FilePath $log -Append
+          $code = $LASTEXITCODE
+          "build exit: $code" | Add-Content -LiteralPath $log
+          Get-ChildItem dist -File -ErrorAction SilentlyContinue | ForEach-Object { "  $($_.Name) $($_.Length) bytes" } | Add-Content -LiteralPath $log
+          if ($code -ne 0) { exit 1 }
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
@@ -67,41 +56,52 @@ jobs:
           path: dist/*.exe
           if-no-files-found: error
 
-      - name: Create release
+      - name: Publish release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $ErrorActionPreference = 'Continue'
-          $tag = "${{ steps.version.outputs.tag }}"
-          Write-Host "Publishing $tag"
+          $log = 'ci-log.txt'
+          "=== publish ===" | Add-Content -LiteralPath $log
+          $v = (Get-Content -LiteralPath 'VERSION' -Raw).Trim()
+          $tag = "v$v"
+          "tag: $tag" | Add-Content -LiteralPath $log
 
           $notes = "单文件免安装版本，内置管理员提权清单，双击即运行。`n`n" +
                    "- **PBE 语言切换器** — 通过客户端自身配置切换界面语言，改前自动备份，可一键还原`n" +
                    "- **PBE 卡更新修复** — 清理残留进程与 lockfile，重启客户端并确认真正就绪`n`n" +
                    "系统要求：Windows 10/11 64 位，自带 .NET Framework 4.8。`n`n" +
-                   "这些二进制由本仓库源码编译产出，构建流程见 ``.github/workflows/release.yml``。"
+                   "这些二进制由本仓库源码编译产出。"
 
           gh release view $tag 2>$null | Out-Null
           if ($LASTEXITCODE -eq 0) {
-            Write-Host "Release $tag already exists, removing it first"
-            gh release delete $tag --yes --cleanup-tag
-            if ($LASTEXITCODE -ne 0) {
-              Write-Host "::error::failed to delete existing release $tag"
-              exit 1
-            }
+            "removing existing release $tag" | Add-Content -LiteralPath $log
+            gh release delete $tag --yes --cleanup-tag *>&1 | Tee-Object -FilePath $log -Append
           }
 
           $files = @(Get-ChildItem dist\*.exe | ForEach-Object { $_.FullName })
           if ($files.Count -eq 0) {
-            Write-Host "::error::no exe produced, aborting"
+            "ERROR: no exe produced" | Add-Content -LiteralPath $log
             exit 1
           }
-          Write-Host "Uploading $($files.Count) file(s)"
+          "uploading $($files.Count) file(s)" | Add-Content -LiteralPath $log
 
-          gh release create $tag --title $tag --notes $notes @files
+          gh release create $tag --title $tag --notes $notes @files *>&1 | Tee-Object -FilePath $log -Append
           if ($LASTEXITCODE -ne 0) {
-            Write-Host "::error::gh release create failed with exit code $LASTEXITCODE"
+            "ERROR: gh release create exited $LASTEXITCODE" | Add-Content -LiteralPath $log
             exit 1
           }
-          Write-Host "Release $tag published"
+          "published $tag" | Add-Content -LiteralPath $log
+
+      - name: Save log
+        if: always()
+        shell: pwsh
+        run: |
+          if (-not (Test-Path -LiteralPath 'ci-log.txt')) { exit 0 }
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add ci-log.txt
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) { exit 0 }
+          git commit -m 'ci log' | Out-Null
+          git push
