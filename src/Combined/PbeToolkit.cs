@@ -18,6 +18,19 @@ namespace PbeToolkit
             Application.SetCompatibleTextRenderingDefault(false);
             Application.ThreadException += (s, e) =>
                 MessageBox.Show(e.Exception.Message, "PBE 工具箱 · 错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            // 工作线程里没人接的异常不该让程序直接消失：至少给一条能看懂的信息
+            AppDomain.CurrentDomain.UnhandledException += (s, e) =>
+            {
+                try
+                {
+                    Exception ex = e.ExceptionObject as Exception;
+                    string msg = ex == null ? "未知异常" : ex.GetType().Name + "：" + ex.Message;
+                    MessageBox.Show("后台线程出错，程序即将关闭。\n\n" + msg +
+                        "\n\n如果是修复/下载过程中出现的，请把「运行日志」里的内容一并保留。",
+                        "PBE 工具箱 · 未处理异常", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+                catch { }
+            };
 
             // 最高权限由内嵌 manifest 的 requireAdministrator 保证，双击即弹 UAC 提权。
             Application.Run(new ShellForm());
@@ -123,7 +136,25 @@ namespace PbeToolkit
 #endif
 
             LogHub.Init();
-            FormClosing += (s, e) => { shuttingDown = true; };
+            // 把主窗口交给日志总线：后台线程写日志时统一切回这个窗口线程，
+            // 避免在没显示过日志窗口时把 RichTextBox 的句柄建到工作线程上。
+            LogHub.Attach(this);
+            FormClosing += (s, e) =>
+            {
+                if (shuttingDown) return;
+                // 修复还在跑时被关掉，后台线程会继续动文件却没人看日志，先问一句
+                if (fixer != null && fixer.IsRunning)
+                {
+                    DialogResult r = MessageBox.Show(
+                        "修复正在进行中，现在退出会中断修复（可能只清了一半）。\n\n确定要退出吗？",
+                        "修复进行中", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                    if (r != DialogResult.Yes) { e.Cancel = true; return; }
+                }
+                shuttingDown = true;
+#if WITH_DOWNLOADER
+                if (downloader != null) downloader.Shutdown();
+#endif
+            };
         }
 
         void Attach(Form f, int x, int y, int h)
@@ -198,7 +229,11 @@ namespace PbeToolkit
 
             FormClosing += (s, e) =>
             {
-                if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); }
+                // 只有真正退出程序才让子窗口消失；Alt+F4、Esc 之类的关闭一律转成隐藏，
+                // 否则里面的开关控件会被 Dispose，下次打开高级设置就会报「无法访问已释放的对象」。
+                if (e.CloseReason == CloseReason.ApplicationExitCall || e.CloseReason == CloseReason.WindowsShutDown) return;
+                e.Cancel = true;
+                Hide();
             };
 
             Panel c1 = Card(16, 12, 568, 162);

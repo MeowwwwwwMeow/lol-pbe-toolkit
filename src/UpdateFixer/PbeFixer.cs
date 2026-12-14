@@ -37,6 +37,18 @@ namespace PbeFix
                 }
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
+                Application.ThreadException += (s, e) =>
+                    MessageBox.Show(e.Exception.Message, "PBE 卡更新修复 · 错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                AppDomain.CurrentDomain.UnhandledException += (s, e) =>
+                {
+                    try
+                    {
+                        Exception ex = e.ExceptionObject as Exception;
+                        MessageBox.Show("后台线程出错，程序即将关闭。\n\n" + (ex == null ? "未知异常" : ex.GetType().Name + "：" + ex.Message),
+                            "PBE 卡更新修复 · 未处理异常", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
+                    catch { }
+                };
                 Application.Run(new MainForm());
             }
         }
@@ -233,23 +245,58 @@ namespace PbeFix
             catch { return false; }
         }
 
+        // 从「可能是正式服」的线索推出来的目录，必须能证明自己是 PBE 才敢用，
+        // 否则会把正式服的 lockfile 当 PBE 的清掉。
+        static bool IsPbeDirStrict(string dir)
+        {
+            if (!IsPbeDir(dir)) return false;
+            try
+            {
+                if (dir.IndexOf("PBE", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                string cfg = Path.Combine(dir, @"Config\LeagueClientSettings.yaml");
+                if (File.Exists(cfg) && File.ReadAllText(cfg).IndexOf("pbe", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return true;
+            }
+            catch { }
+            return false;
+        }
+
         static bool DetectFromRegistry(Paths p, Logger log)
         {
             try
             {
-                string[] keys =
+                // 这两个键名本身就落到 PBE，命中即采用
+                string[] pbeKeys =
                 {
                     @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Riot Games, Inc.\League of Legends (PBE)",
-                    @"HKEY_LOCAL_MACHINE\SOFTWARE\Riot Games, Inc.\League of Legends (PBE)",
-                    @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Riot Games, Inc.\League of Legends"
+                    @"HKEY_LOCAL_MACHINE\SOFTWARE\Riot Games, Inc.\League of Legends (PBE)"
                 };
-                foreach (string k in keys)
+                foreach (string k in pbeKeys)
                 {
                     object v = Microsoft.Win32.Registry.GetValue(k, "InstallLocation", null);
                     if (v is string)
                     {
                         string dir = Norm((string)v);
                         if (IsPbeDir(dir)) { p.PbeDir = dir; p.Traces.Add("reg: " + k); }
+                    }
+                }
+                // 正式服的键只能当兜底线索，必须再确认目录是 PBE 才用
+                string[] liveKeys =
+                {
+                    @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Riot Games, Inc.\League of Legends",
+                    @"HKEY_LOCAL_MACHINE\SOFTWARE\Riot Games, Inc.\League of Legends"
+                };
+                if (string.IsNullOrEmpty(p.PbeDir))
+                {
+                    foreach (string k in liveKeys)
+                    {
+                        object v = Microsoft.Win32.Registry.GetValue(k, "InstallLocation", null);
+                        if (v is string)
+                        {
+                            string dir = Norm((string)v);
+                            if (IsPbeDirStrict(dir)) { p.PbeDir = dir; p.Traces.Add("reg(live,已确认): " + k); }
+                            else p.Traces.Add("reg(live,非 PBE 已跳过): " + k);
+                        }
                     }
                 }
             }
@@ -1072,7 +1119,8 @@ namespace PbeFix
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             base.OnFormClosing(e);
-            if (e.CloseReason == CloseReason.UserClosing)
+            // 日志窗口只隐藏不销毁：内容在内存里，再打开还在
+            if (e.CloseReason != CloseReason.ApplicationExitCall && e.CloseReason != CloseReason.WindowsShutDown)
             {
                 e.Cancel = true;
                 Hide();
@@ -1435,7 +1483,7 @@ namespace PbeFix
             advHost.StartPosition = FormStartPosition.CenterScreen;
             advHost.FormClosing += (s, e) =>
             {
-                if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; ((Form)s).Hide(); }
+                if (e.CloseReason != CloseReason.ApplicationExitCall && e.CloseReason != CloseReason.WindowsShutDown) { e.Cancel = true; ((Form)s).Hide(); }
             };
 
 
@@ -1586,6 +1634,12 @@ namespace PbeFix
         // 把三个开关交给统一的高级设置窗（合并版只有一个入口）
         public int MountAdvanced(Control host)
         {
+            // 高级窗口被真正关闭时会连带 Dispose 这三个开关，再打开高级设置必须能重建，
+            // 否则会抛「无法访问已释放的对象。对象名: DarkCheck」。
+            if (chkLaunch == null || chkLaunch.IsDisposed) chkLaunch = MakeCheck("修复完成后自动启动客户端", 0, 0, true);
+            if (chkCrash == null || chkCrash.IsDisposed) chkCrash = MakeCheck("清理崩溃残留文件", 0, 0, false);
+            if (chkDeep == null || chkDeep.IsDisposed) chkDeep = MakeCheck("深度重置网络栈（较慢）", 0, 0, false);
+
             Control[] arr = new Control[] { chkLaunch, chkCrash, chkDeep };
             int n = 0;
             foreach (Control c in arr)
@@ -1600,6 +1654,9 @@ namespace PbeFix
             }
             return 40 + n * 28;
         }
+
+        // 外壳关窗时想知道是不是正在修复
+        public bool IsRunning { get { return running; } }
 
         // ---------------- 日志 ----------------
         void AppendLog(DateTime t, LogLevel lv, string msg)
@@ -1643,10 +1700,16 @@ namespace PbeFix
             rtbLog.AppendText(tag + " " + msg + "\r\n");
             rtbLog.SelectionColor = rtbLog.ForeColor;
             rtbLog.ScrollToCaret();
-            try { logRtf = rtbLog.Rtf; } catch { }
+            // 每 8 条存一次快照：逐条序列化整个富文本时，修复过程上百条日志会明显拖慢
+            if (++sinceSave >= 8)
+            {
+                sinceSave = 0;
+                try { logRtf = rtbLog.Rtf; } catch { }
+            }
         }
 
         string logRtf;
+        int sinceSave;
 
         void EnsureLog()
         {

@@ -131,6 +131,8 @@ namespace PbeToolkit
         WebClient client;
         string installerPath;
         bool busy;
+        string bestPbe;    // 检测通过的 PBE 官方源；为空表示还没检测/不可用
+        int sinceSave;     // 日志 RTF 快照节流计数
 
         public DownloaderPanel()
         {
@@ -316,7 +318,7 @@ namespace PbeToolkit
             advHost.StartPosition = FormStartPosition.CenterScreen;
             advHost.FormClosing += (s, e) =>
             {
-                if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; advHost.Hide(); }
+                if (e.CloseReason != CloseReason.ApplicationExitCall && e.CloseReason != CloseReason.WindowsShutDown) { e.Cancel = true; advHost.Hide(); }
             };
 
             Label tip = new Label();
@@ -438,49 +440,108 @@ namespace PbeToolkit
             if (busy) return;
             busy = true;
             btnProbe.Enabled = false;
-            Append("正在检测官方源…", C_SUB);
+            Append("正在检测官方源：PBE 安装器 + 正式服安装器…", C_SUB);
             System.Threading.ThreadPool.QueueUserWorkItem(_ =>
             {
-                string best = null;
+                string pick = null;
                 string detail = "";
-                foreach (string u in Urls)
+                for (int i = 0; i < Urls.Length; i++)
                 {
-                    try
+                    string why = ProbeUrl(Urls[i]);
+                    string label = i == 0 ? "PBE 源" : "正式服源";
+                    if (why == null)
                     {
-                        HttpWebRequest req = (HttpWebRequest)WebRequest.Create(u);
-                        req.Method = "HEAD";
-                        req.Timeout = 6000;
-                        using (HttpWebResponse res = (HttpWebResponse)req.GetResponse())
-                        {
-                            if (res.StatusCode == HttpStatusCode.OK)
-                            {
-                                detail += Host(u) + " 可用  ";
-                                if (best == null) best = u;
-                            }
-                        }
+                        detail += label + " 可用；";
+                        if (i == 0) pick = Urls[i];
                     }
-                    catch (Exception ex)
-                    {
-                        detail += Host(u) + " 不可用(" + ex.Message + ")  ";
-                    }
+                    else detail += label + " 不可用（" + why + "）；";
                 }
                 UI(() =>
                 {
                     busy = false;
                     btnProbe.Enabled = true;
-                    if (best != null)
+                    bestPbe = pick;
+                    if (bestPbe != null)
                     {
-                        lblSource.Text = "源：" + Host(best);
-                        Append("源可用：" + detail, C_OK);
+                        lblSource.Text = "源：" + Host(bestPbe) + "（PBE）";
+                        Append("PBE 官方源可用。" + detail, C_OK);
                     }
-                    else Append("没有可用源：" + detail, C_ERR);
+                    else
+                    {
+                        lblSource.Text = "源：PBE 源不可用";
+                        Append("PBE 官方源不可用，现在不能下载。" + detail +
+                            "正式服安装器不能用来装 PBE（会装成正式服）。换网络或开代理后再检测一次。", C_ERR);
+                    }
                 });
             });
+        }
+
+        // 可用返回 null，不可用返回原因。HEAD 被 CDN 拒（405/403/400）时再用 1 字节 GET 复核，
+        // 并把真实 HTTP 码带出来 —— 不然用户只看到「不可用」，没法判断是自己网络还是地址失效。
+        static string ProbeUrl(string u)
+        {
+            string headReason = null;
+            try
+            {
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(u);
+                req.Method = "HEAD";
+                req.Timeout = 6000;
+                req.ReadWriteTimeout = 6000;
+                using (HttpWebResponse res = (HttpWebResponse)req.GetResponse())
+                    if (res.StatusCode == HttpStatusCode.OK) return null;
+            }
+            catch (WebException we)
+            {
+                headReason = Describe(we);
+            }
+            catch (Exception ex) { headReason = ex.Message; }
+
+            try
+            {
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(u);
+                req.Method = "GET";
+                req.Timeout = 6000;
+                req.ReadWriteTimeout = 6000;
+                req.AddRange(0, 0);
+                using (HttpWebResponse res = (HttpWebResponse)req.GetResponse())
+                    if (res.StatusCode == HttpStatusCode.OK || res.StatusCode == HttpStatusCode.PartialContent) return null;
+            }
+            catch (WebException we)
+            {
+                string getReason = Describe(we);
+                return getReason == headReason ? getReason : headReason + " / " + getReason;
+            }
+            catch (Exception ex)
+            {
+                return headReason + " / " + ex.Message;
+            }
+            return headReason ?? "状态码异常";
+        }
+
+        static string Describe(WebException we)
+        {
+            try
+            {
+                HttpWebResponse r = we.Response as HttpWebResponse;
+                if (r != null) return "HTTP " + (int)r.StatusCode;
+                if (we.Status == WebExceptionStatus.Timeout) return "超时";
+                if (we.Status == WebExceptionStatus.NameResolutionFailure) return "域名解析失败";
+                if (we.Status == WebExceptionStatus.ConnectFailure) return "连接失败";
+                return we.Status.ToString();
+            }
+            catch { return we.Message; }
         }
 
         void StartDownload()
         {
             if (busy) return;
+            string src = bestPbe;   // 只用真正确认过的 PBE 源；正式服包装不出 PBE
+            if (src == null)
+            {
+                Append("还没确认可用的 PBE 源。先点「检测下载源」，确认 PBE 源可用再下载 —— 拿正式服安装器硬装会装成正式服。", C_WARN);
+                return;
+            }
+
             busy = true;
             btnDownload.Enabled = false;
             btnCancel.Enabled = true;
@@ -488,38 +549,74 @@ namespace PbeToolkit
             lblProgress.Text = "连接中…";
             string target = Path.Combine(Path.GetTempPath(), "LoL_PBE_Installer.exe");
             installerPath = null;
-            Append("开始下载安装器 → " + target, C_SUB);
+            Append("开始下载 PBE 安装器（" + Host(src) + "）→ " + target, C_SUB);
 
-            client = new WebClient();
-            client.Headers.Add("User-Agent", "PBE-Toolkit");
-            client.DownloadProgressChanged += (s, e) =>
+            try
             {
-                pgb.Value = e.ProgressPercentage;
-                lblProgress.Text = e.ProgressPercentage + "%  " + (e.BytesReceived / 1024 / 1024) + "MB / " + (e.TotalBytesToReceive / 1024 / 1024) + "MB";
-            };
-            client.DownloadFileCompleted += (s, e) =>
+                if (File.Exists(target)) { try { File.Delete(target); } catch { } }
+                if (client != null) { try { client.Dispose(); } catch { } }
+
+                client = new WebClient();
+                client.Headers[HttpRequestHeader.UserAgent] = "PBE-Toolkit";
+                client.DownloadProgressChanged += (s, e) =>
+                {
+                    pgb.Value = e.ProgressPercentage;
+                    lblProgress.Text = e.ProgressPercentage + "%  " + (e.BytesReceived / 1024 / 1024) + "MB / " + (e.TotalBytesToReceive / 1024 / 1024) + "MB";
+                };
+                client.DownloadFileCompleted += (s, e) =>
+                {
+                    try { ((WebClient)s).Dispose(); } catch { }
+                    if (client == s) client = null;
+
+                    busy = false;
+                    btnDownload.Enabled = true;
+                    btnCancel.Enabled = false;
+                    if (e.Cancelled)
+                    {
+                        pgb.Value = 0;
+                        lblProgress.Text = "已取消";
+                        Append("下载已取消。", C_WARN);
+                        return;
+                    }
+                    if (e.Error != null)
+                    {
+                        lblProgress.Text = "下载失败";
+                        Append("下载失败：" + e.Error.Message, C_ERR);
+                        return;
+                    }
+                    // 有些网络环境会把 302/错误页存成几百字节的 HTML，这里按 PE 头拦一道
+                    long len = 0;
+                    string head = "";
+                    try
+                    {
+                        var fi = new FileInfo(target);
+                        len = fi.Length;
+                        using (var fs = fi.OpenRead()) { for (int i = 0; i < 2 && fs.Position < fs.Length; i++) head += (char)fs.ReadByte(); }
+                    }
+                    catch { }
+                    if (len < 1024 * 256 || head != "MZ")
+                    {
+                        try { File.Delete(target); } catch { }
+                        installerPath = null;
+                        lblProgress.Text = "下载内容不是安装器";
+                        Append("下载到的不是安装器（" + len + " 字节，不是 MZ 可执行文件），已删除。多半是网络被劫持或代理返回了错误页，换网络重试。", C_ERR);
+                        return;
+                    }
+                    pgb.Value = 100;
+                    lblProgress.Text = "已下载，可开始安装";
+                    installerPath = target;
+                    Append("安装器已就绪：" + target + "（" + (len / 1024 / 1024) + " MB）", C_OK);
+                };
+                client.DownloadFileAsync(new Uri(src), target);
+            }
+            catch (Exception ex)
             {
                 busy = false;
                 btnDownload.Enabled = true;
                 btnCancel.Enabled = false;
-                if (e.Cancelled)
-                {
-                    lblProgress.Text = "已取消";
-                    Append("下载已取消。", C_WARN);
-                    return;
-                }
-                if (e.Error != null)
-                {
-                    lblProgress.Text = "下载失败";
-                    Append("下载失败：" + e.Error.Message, C_ERR);
-                    return;
-                }
-                pgb.Value = 100;
-                lblProgress.Text = "已下载，可开始安装";
-                installerPath = target;
-                Append("安装器已就绪：" + target, C_OK);
-            };
-            client.DownloadFileAsync(new Uri(Urls[0]), target);
+                lblProgress.Text = "下载失败";
+                Append("启动下载失败：" + ex.Message, C_ERR);
+            }
         }
 
         void CancelDownload()
@@ -556,32 +653,49 @@ namespace PbeToolkit
 
         void CheckLocal()
         {
+            if (busy) return;
+            busy = true;
+            btnCheck.Enabled = false;
             string dir = txtDir.Text.Trim();
-            StringBuilder sb = new StringBuilder();
-            string rc = Path.Combine(dir, "Riot Client", "RiotClientServices.exe");
-            string pbeRoot = Path.Combine(dir, "League of Legends (PBE)");
-            try
-            {
-                PbeLocaleTool.PathDetector pd = new PbeLocaleTool.PathDetector();
-                pd.Detect();
-                if (!string.IsNullOrEmpty(pd.PbeRoot) && Directory.Exists(pd.PbeRoot)) pbeRoot = pd.PbeRoot;
-            }
-            catch { }
+            Append("正在检测本地安装…", C_SUB);
 
-            sb.Append("Riot Client：" + (File.Exists(rc) ? "已安装" : "未找到"));
-            string exe = Path.Combine(pbeRoot, "LeagueClient.exe");
-            if (File.Exists(exe))
+            // 探测要枚举各盘目录，放后台跑；以前在 UI 线程直接扫，点一下界面就僵住
+            System.Threading.ThreadPool.QueueUserWorkItem(_ =>
             {
-                string ver = "";
-                try { ver = FileVersionInfo.GetVersionInfo(exe).FileVersion; }
+                string rc = Path.Combine(dir, "Riot Client", "RiotClientServices.exe");
+                string pbeRoot = Path.Combine(dir, "League of Legends (PBE)");
+                try
+                {
+                    PbeLocaleTool.PathDetector pd = new PbeLocaleTool.PathDetector();
+                    pd.Detect();
+                    if (!string.IsNullOrEmpty(pd.PbeRoot) && Directory.Exists(pd.PbeRoot)) pbeRoot = pd.PbeRoot;
+                }
                 catch { }
-                sb.Append("\nPBE：已安装" + (string.IsNullOrEmpty(ver) ? "，版本未解析" : "，客户端 " + ver));
-            }
-            else sb.Append("\nPBE：目录未找到");
 
-            lblVersion.Text = sb.ToString();
-            lblVersion.ForeColor = File.Exists(exe) ? C_OK : C_WARN;
-            Append(lblVersion.Text.Replace("\n", "  |  "), lblVersion.ForeColor);
+                bool hasRc = false, hasPbe = false;
+                string ver = "";
+                try { hasRc = File.Exists(rc); } catch { }
+                string exe = Path.Combine(pbeRoot, "LeagueClient.exe");
+                try { hasPbe = File.Exists(exe); } catch { }
+                if (hasPbe)
+                {
+                    try { ver = FileVersionInfo.GetVersionInfo(exe).FileVersion; }
+                    catch { }
+                }
+
+                StringBuilder sb = new StringBuilder();
+                sb.Append("Riot Client：" + (hasRc ? "已安装" : "未找到"));
+                sb.Append("\nPBE：" + (hasPbe ? "已安装" + (string.IsNullOrEmpty(ver) ? "，版本未解析" : "，客户端 " + ver) : "目录未找到"));
+
+                UI(() =>
+                {
+                    busy = false;
+                    btnCheck.Enabled = true;
+                    lblVersion.Text = sb.ToString();
+                    lblVersion.ForeColor = hasPbe ? C_OK : C_WARN;
+                    Append(lblVersion.Text.Replace("\n", "  |  "), lblVersion.ForeColor);
+                });
+            });
         }
 
         void LaunchUpdate()
@@ -599,6 +713,12 @@ namespace PbeToolkit
                 Append("已拉起官方客户端，它会把 PBE 更新到最新。", C_OK);
             }
             catch (Exception ex) { Append("启动失败：" + ex.Message, C_ERR); }
+        }
+
+        // 外壳关窗时先掐掉下载，别让 WebClient 的回调打到已销毁的控件上
+        public void Shutdown()
+        {
+            try { if (client != null) client.CancelAsync(); } catch { }
         }
 
         void EnsureLog()
@@ -626,8 +746,13 @@ namespace PbeToolkit
                 rtbLog.AppendText("[" + DateTime.Now.ToString("HH:mm:ss") + "] " + text + Environment.NewLine);
                 rtbLog.SelectionColor = rtbLog.ForeColor;
                 rtbLog.ScrollToCaret();
-                try { logRtf = rtbLog.Rtf; }
-                catch { }
+                // 每 8 条存一次快照，逐条序列化整个富文本会越写越慢
+                if (++sinceSave >= 8)
+                {
+                    sinceSave = 0;
+                    try { logRtf = rtbLog.Rtf; }
+                    catch { }
+                }
             }
             catch { }
         }

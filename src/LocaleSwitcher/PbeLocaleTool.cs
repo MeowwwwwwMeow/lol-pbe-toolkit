@@ -131,7 +131,8 @@ namespace PbeLocaleTool
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             base.OnFormClosing(e);
-            if (e.CloseReason == CloseReason.UserClosing)
+            // 日志窗口只隐藏不销毁：内容在内存里，再打开还在
+            if (e.CloseReason != CloseReason.ApplicationExitCall && e.CloseReason != CloseReason.WindowsShutDown)
             {
                 e.Cancel = true;
                 Hide();
@@ -437,6 +438,13 @@ namespace PbeLocaleTool
         // 把四个开关交给统一的高级设置窗（合并版只有一个入口）
         public int MountAdvanced(Control host)
         {
+            // 高级窗口被真正关闭（Alt+F4、Esc 之类不走 UserClosing）时会连带 Dispose 这些开关，
+            // 之后再打开高级设置，这里必须能重建，否则会抛「无法访问已释放的对象」。
+            if (chkLive == null || chkLive.IsDisposed) chkLive = NewAdvCheck("同时处理正式服清单", true, true);
+            if (chkClose == null || chkClose.IsDisposed) chkClose = NewAdvCheck("应用前关闭客户端", true, false);
+            if (chkLock == null || chkLock.IsDisposed) chkLock = NewAdvCheck("应用后锁定只读（防覆写）", true, false);
+            if (chkLaunch == null || chkLaunch.IsDisposed) chkLaunch = NewAdvCheck("应用后启动客户端", true, false);
+
             Control[] arr = new Control[] { chkLive, chkClose, chkLock, chkLaunch };
             int n = 0;
             foreach (Control c in arr)
@@ -450,6 +458,13 @@ namespace PbeLocaleTool
                 n++;
             }
             return 40 + n * 28;
+        }
+
+        DarkCheck NewAdvCheck(string text, bool def, bool bindRefresh)
+        {
+            var c = new DarkCheck { Text = text, BackColor = P.Bg, Checked = def, Width = 420, Height = 24 };
+            if (bindRefresh) c.CheckedChanged += (s, e) => Refresh_();
+            return c;
         }
 
         public void OpenAdv()
@@ -614,7 +629,7 @@ namespace PbeLocaleTool
             };
             btnRedetect.Click += (s, e) =>
             {
-                Discover();
+                Discover(true);
                 foreach (var line in pd.Trace) Append(line, P.Sub);
                 Refresh_();
                 Append(pbeRoot == null ? "仍未找到 PBE 目录，请用【指定目录】手动选择。" : "检测完成：" + pbeRoot, pbeRoot == null ? P.Warn : P.Ok);
@@ -649,7 +664,7 @@ namespace PbeLocaleTool
                 }
 
                 PathDetector.SaveOverride(d);
-                Discover();
+                Discover(true);
                 Refresh_();
                 Append("已手动指定 PBE 目录：" + d + (Directory.Exists(d) ? "" : "（注意：该目录当前不存在）"), P.Ok);
             }
@@ -742,7 +757,7 @@ namespace PbeLocaleTool
             advHost.StartPosition = FormStartPosition.CenterScreen;
             advHost.FormClosing += (s, e) =>
             {
-                if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; ((Form)s).Hide(); }
+                if (e.CloseReason != CloseReason.ApplicationExitCall && e.CloseReason != CloseReason.WindowsShutDown) { e.Cancel = true; ((Form)s).Hide(); }
             };
 
 
@@ -809,10 +824,16 @@ namespace PbeLocaleTool
             log.AppendText(msg + "\n");
             log.SelectionStart = log.TextLength;
             log.ScrollToCaret();
-            try { logRtf = log.Rtf; } catch { }
+            // 每 8 条存一次快照：逐条序列化整个富文本，日志一长就会越写越慢
+            if (++sinceSave >= 8)
+            {
+                sinceSave = 0;
+                try { logRtf = log.Rtf; } catch { }
+            }
         }
 
         string logRtf;
+        int sinceSave;
 
         void EnsureLog()
         {
@@ -880,7 +901,17 @@ namespace PbeLocaleTool
 
         void Discover()
         {
+            Discover(false);
+        }
+
+        DateTime lastDetect = DateTime.MinValue;
+
+        // 探测要枚举各盘目录，连点「刷新状态」时没必要每次都全盘重扫
+        void Discover(bool force)
+        {
+            if (!force && (DateTime.Now - lastDetect).TotalSeconds < 2.0) return;
             pd.Detect();
+            lastDetect = DateTime.Now;
         }
 
         // ---------- 刷新 ----------
@@ -1261,6 +1292,16 @@ namespace PbeLocaleTool
             Application.SetCompatibleTextRenderingDefault(false);
             Application.ThreadException += (s, e) =>
                 MessageBox.Show(e.Exception.Message, "PBE 语言切换器 · 错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            AppDomain.CurrentDomain.UnhandledException += (s, e) =>
+            {
+                try
+                {
+                    Exception ex = e.ExceptionObject as Exception;
+                    MessageBox.Show("后台线程出错，程序即将关闭。\n\n" + (ex == null ? "未知异常" : ex.GetType().Name + "：" + ex.Message),
+                        "PBE 语言切换器 · 未处理异常", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+                catch { }
+            };
 
             // 最高权限由内嵌 manifest 的 requireAdministrator 保证（双击即弹 UAC 提权），
             // 此处不再做运行时自提升，避免 UAC 被策略拦截时出现反复重启。

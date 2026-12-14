@@ -186,6 +186,28 @@ namespace PbeLocaleTool
             catch { return false; }
         }
 
+        // 自动扫描时必须能证明这是 PBE：目录名带 PBE，或配置里写着 pbe。
+        // 只看 LeagueClient.exe 存在会把正式服目录当成 PBE，进而把正式服的语言改掉。
+        public static bool IsPbeDirStrict(string d)
+        {
+            if (!IsPbeDir(d)) return false;
+            try
+            {
+                string name = Path.GetFileName(d.TrimEnd('\\', '/'));
+                if (!string.IsNullOrEmpty(name) && name.IndexOf("PBE", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return true;
+            }
+            catch { }
+            try
+            {
+                string cfg = Path.Combine(d, @"Config\LeagueClientSettings.yaml");
+                if (File.Exists(cfg) && File.ReadAllText(cfg).IndexOf("pbe", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return true;
+            }
+            catch { }
+            return false;
+        }
+
         static string FindPbeBeside(string riotClientDir)
         {
             if (string.IsNullOrEmpty(riotClientDir)) return null;
@@ -197,7 +219,7 @@ namespace PbeLocaleTool
                 // 同级目录里找名字带 PBE 的
                 foreach (var d in Directory.GetDirectories(parent))
                 {
-                    if (Path.GetFileName(d).IndexOf("PBE", StringComparison.OrdinalIgnoreCase) >= 0 && IsPbeDir(d))
+                    if (Path.GetFileName(d).IndexOf("PBE", StringComparison.OrdinalIgnoreCase) >= 0 && IsPbeDirStrict(d))
                         return d;
                 }
                 // 再往上找一层
@@ -206,10 +228,10 @@ namespace PbeLocaleTool
                 {
                     foreach (var d in Directory.GetDirectories(up.FullName))
                     {
-                        if (Path.GetFileName(d).IndexOf("PBE", StringComparison.OrdinalIgnoreCase) >= 0 && IsPbeDir(d))
+                        if (Path.GetFileName(d).IndexOf("PBE", StringComparison.OrdinalIgnoreCase) >= 0 && IsPbeDirStrict(d))
                             return d;
                         foreach (var dd in Directory.GetDirectories(d))
-                            if (Path.GetFileName(dd).IndexOf("PBE", StringComparison.OrdinalIgnoreCase) >= 0 && IsPbeDir(dd))
+                            if (Path.GetFileName(dd).IndexOf("PBE", StringComparison.OrdinalIgnoreCase) >= 0 && IsPbeDirStrict(dd))
                                 return dd;
                     }
                 }
@@ -320,7 +342,7 @@ namespace PbeLocaleTool
                         {
                             string exe = p.MainModule.FileName;
                             string d = Path.GetDirectoryName(exe);
-                            if (IsPbeDir(d)) { p.Dispose(); return d; }
+                            if (IsPbeDirStrict(d)) { p.Dispose(); return d; }
                         }
                         catch { }
                         finally { try { p.Dispose(); } catch { } }
@@ -373,13 +395,18 @@ namespace PbeLocaleTool
             }
             catch { }
 
+            // 自动扫描有预算：目录极多（整盘塞满游戏）时不至于把界面卡住
+            int budget = 700;
             foreach (var rt in roots)
             {
                 try { if (!Directory.Exists(rt)) continue; } catch { continue; }
                 try
                 {
                     foreach (var d in Directory.GetDirectories(rt))
-                        if (IsPbeDir(d)) return d;
+                    {
+                        if (--budget < 0) return null;
+                        if (IsPbeDirStrict(d)) return d;
+                    }
                 }
                 catch { }
                 try
@@ -389,7 +416,10 @@ namespace PbeLocaleTool
                         string[] subs;
                         try { subs = Directory.GetDirectories(d); } catch { continue; }
                         foreach (var dd in subs)
-                            if (IsPbeDir(dd)) return dd;
+                        {
+                            if (--budget < 0) return null;
+                            if (IsPbeDirStrict(dd)) return dd;
+                        }
                     }
                 }
                 catch { }
