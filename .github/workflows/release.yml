@@ -1,0 +1,65 @@
+name: Release
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - VERSION
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Read version
+        id: version
+        shell: pwsh
+        run: |
+          $v = (Get-Content -LiteralPath VERSION -Raw).Trim()
+          if ([string]::IsNullOrEmpty($v)) { throw "VERSION file is empty" }
+          "value=$v" >> $env:GITHUB_OUTPUT
+          "tag=v$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Release tag will be v$v"
+
+      - name: Build
+        shell: pwsh
+        run: |
+          ./build.ps1
+
+      - name: List artifacts
+        shell: pwsh
+        run: |
+          Get-ChildItem dist -File | ForEach-Object {
+            "{0}  ({1} bytes)" -f $_.Name, $_.Length
+          }
+
+      - name: Create or update release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ steps.version.outputs.tag }}"
+          $notes = "单文件免安装版本，内置管理员提权清单，双击即运行。`n`n" +
+                   "- **PBE 语言切换器** — 通过客户端自身配置切换界面语言，改前自动备份，可一键还原`n" +
+                   "- **PBE 卡更新修复** — 清理残留进程与 lockfile，重启客户端并确认真正就绪`n`n" +
+                   "系统要求：Windows 10/11 64 位，自带 .NET Framework 4.8。`n`n" +
+                   "这些二进制由本仓库源码编译产出，构建流程见 ``.github/workflows/release.yml``。"
+
+          $existing = gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0 -and $existing) {
+            Write-Host "Release $tag already exists, removing it first"
+            gh release delete $tag --yes --cleanup-tag
+          }
+
+          $files = Get-ChildItem dist\*.exe | ForEach-Object { $_.FullName }
+          if (-not $files) { throw "No exe produced, aborting" }
+
+          gh release create $tag --title $tag --notes $notes $files
+          Write-Host "Release $tag published"
