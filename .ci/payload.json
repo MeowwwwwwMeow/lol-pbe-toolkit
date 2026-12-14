@@ -1,5 +1,6 @@
 {
   "version": "3.1.0",
+  "retry": 2,
   "files": [
     { "path": "build.ps1", "url": "https://aka.doubaocdn.com/s/vlqzXXLqZ1", "sha256": "8eb0f35457b313423d4d81ce88dff6699da51b09be9a7a339bccf189415d57d0" },
     { "path": "README.md", "url": "https://aka.doubaocdn.com/s/DlSEzjSOLu", "sha256": "b70113f73a0b093bafb7fd0628d8671a426a3b6c4537e04e84d075051fc60a71" },
