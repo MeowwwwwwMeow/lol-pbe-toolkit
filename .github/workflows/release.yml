@@ -65,7 +65,7 @@ jobs:
           if ($major -le 1) {
             [void]$targets.Add('dist\PBE-Locale-Switcher-v1.exe')
             [void]$targets.Add('dist\PBE-Update-Fixer-v1.exe')
-            $desc = "**v1**：两个独立单文件，各只干一件事。`n`n- `PBE-Locale-Switcher-v1.exe`：语言切换`n- `PBE-Update-Fixer-v1.exe`：卡更新修复"
+            $desc = "**v1**：两个独立单文件，各只干一件事。`n`n- PBE-Locale-Switcher-v1.exe：语言切换`n- PBE-Update-Fixer-v1.exe：卡更新修复"
           }
           elseif ($major -eq 2) {
             [void]$targets.Add('dist\PBE-Toolkit-v2.exe')
@@ -125,7 +125,7 @@ jobs:
           }
           if ($failed) { exit 1 }
 
-          $assets = gh release view $tag --json assets --jq '.assets[] | "$(.name) $(.size)"' 2>&1
+          $assets = gh release view $tag --json assets --jq '.assets[] | "\(.name) \(.size)"' 2>&1
           "assets: $assets" | Add-Content -LiteralPath $log
           "published $tag" | Add-Content -LiteralPath $log
 
